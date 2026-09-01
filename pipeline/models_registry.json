@@ -1,0 +1,7 @@
+{
+ "policy_doc": "https://github.com/Digantdc/model-risk-platform/blob/main/docs/MODEL_TIERING_POLICY.md",
+ "models": [
+  {"id": "M-001", "path": "/Users/digant/Trading View/growth-model",
+   "github": "https://github.com/Digantdc/moonshot-odds-model", "card": "MODEL_CARD.json"}
+ ]
+}
