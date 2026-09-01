@@ -205,4 +205,22 @@ table.mrm-cmp tbody th { background: var(--thead); vertical-align: top; padding:
 table.mrm-cmp td { white-space: normal; vertical-align: top; min-width: 200px; line-height: 1.4; }
 .mrm-cmp-h { font: inherit; font-size: 12.5px; background: none; border: none; color: var(--accent); cursor: pointer; padding: 0; text-align: left; white-space: normal; }
 .mrm-cmp-h:hover { text-decoration: underline; }
+
+/* outputs view (2026-09-02): the scanner toolbar's own components (.controls, .wl-pick,
+   .qchips) reused inside the panel, three sections under it */
+.mrm-otb { margin: 2px 0 10px; }
+.mrm-otb .mrm-dim { opacity: .55; }
+.mrm-out-sec { margin-bottom: 12px; }
+.mrm-more { display: flex; gap: 8px; align-items: center; padding: 8px 0 2px; font-size: 12px; }
+.chip.mrm-chip-teal { background: rgba(13,148,136,.14); color: #0f766e; }
+:root[data-theme="dark"] .chip.mrm-chip-teal { background: rgba(45,212,191,.16); color: #5eead4; }
+.mrm-vinbar { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin: 12px 0 6px; font-size: 12px; }
+.mrm-vchips { display: inline-flex; gap: 5px; flex-wrap: wrap; margin-left: auto; align-items: center; }
+.mrm-vchip { font: inherit; border: 1px solid transparent; cursor: pointer; }
+.mrm-vchip b { font-weight: 800; margin-left: 2px; }
+.mrm-vchip.mrm-vchip-on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+table.mrm-t tr[data-mrm-ovin] { cursor: pointer; }
+table.mrm-t tr[data-mrm-ovin].row-marked td { background: var(--accent-soft); }
+td.mrm-nm { white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.mrm-track .mrm-block-h { margin-top: 4px; }
 /* ===== END MODELS TAB ===== */

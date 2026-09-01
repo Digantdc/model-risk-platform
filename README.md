@@ -24,6 +24,12 @@ model repo (e.g. moonshot-odds-model)      this repo                         sp5
   the policy, parses validation observations, and maintains `data/model_outputs.json` — one
   snapshot of picks per scoring date, with forward return / hit rates / vs SPY / vs
   equal-weight universe recomputed from the price panel on every nightly run.
+- **Outputs are IBD-style** (v2, 2026-09-02): every model page shows *Top recommendations* (the
+  rows that passed the model's production screen, with a per-name thesis), the *Full output* (the
+  entire scored universe, filterable/sortable exactly like the IBD and Companies tabs), and
+  *Tracking* — one row per pick per vintage with entry price, current price, return, MFE/MAE,
+  alpha vs SPY, hit flags and a verdict, plus a per-vintage scoreboard. Entry prices are persisted
+  at snapshot time in `data/model_outputs.json`.
 - **UI** (`ui/mrm_tab.js`, `ui/mrm_tab.css` — versioned copies of the delimited blocks living in
   the dashboard's `web/app.js` / `web/styles.css`): inventory with tier matrix and due-date
   flags, model pages (Development · Validation · Outputs · Versions · Monitoring), Compare
