@@ -90,6 +90,51 @@ def forward_perf(picks, start):
             "best": [[s, round(float(v), 3)] for s, v in r.nlargest(3).items()],
             "worst": [[s, round(float(v), 3)] for s, v in r.nsmallest(3).items()]}
 
+# ---------------- IBD-style per-pick tracking ----------------
+FULL_COLS = [("symbol", "Symbol", None), ("name", "Name", None), ("sector", "Sector", None),
+             ("rank", "#", None), ("score", "Score 12m", "0.000"), ("p150", "p(+150%)", "pct"),
+             ("rank6", "# 6m", None), ("s50_6m_raw", "Score 6m", "0.000"), ("p50_6m", "p(+50%/6m)", "pct"),
+             ("screen", "Screen", None), ("liq_ok", "≥$10M/d", None), ("dvol_m", "$Vol/d $M", "0.0"),
+             ("mcap_b", "Mcap $B", "0.0"), ("r_12m", "12m ret", "pct"), ("px_ath", "vs ATH", "pct"),
+             ("rvol_12m", "Vol 12m", "pct"), ("rev_g", "Rev g%", "0"), ("op_margin", "Op m%", "0")]
+
+def bucket_now(r):
+    return (">=+150%" if r >= 1.5 else "+100..150%" if r >= 1.0 else "+50..100%" if r >= 0.5 else
+            "0..+50%" if r >= 0 else "-25..0%" if r >= -0.25 else "<-25%")
+
+def track_picks(picks, start):
+    """IBD-style rows: entry/now/return/MFE/MAE/hit flags for each pick since the snapshot date."""
+    wide, spy = prices()
+    start = pd.Timestamp(start)
+    i0 = wide.index.get_indexer([start], method="pad")[0]
+    if i0 < 0: return []
+    d0 = wide.index[i0]; path = wide.iloc[i0:]
+    s0 = spy[spy.index <= d0]; s1 = spy
+    spy_ret = float(s1.iloc[-1] / s0.iloc[-1] - 1) if len(s0) else None
+    rows = []
+    for p in picks:
+        sym = p["symbol"] if isinstance(p, dict) else p
+        if sym not in path.columns: continue
+        ser = path[sym].dropna()
+        if ser.empty: continue
+        entry = float((p.get("entry_close") if isinstance(p, dict) else None) or ser.iloc[0])
+        last = float(ser.iloc[-1]); ret = last / entry - 1
+        mfe = float(ser.max() / entry - 1); mae = float(ser.min() / entry - 1)
+        rows.append({"symbol": sym, "entry_date": d0.date().isoformat(), "entry_close": round(entry, 4),
+                     "last_date": ser.index[-1].date().isoformat(), "close": round(last, 4),
+                     "ret_now": round(ret, 4), "mfe_pct": round(mfe, 4), "mae_pct": round(mae, 4),
+                     "hi_since_date": ser.idxmax().date().isoformat(), "lo_since_date": ser.idxmin().date().isoformat(),
+                     "days_since": int((ser.index[-1] - d0).days), "sessions_since": int(len(ser) - 1),
+                     "spy_ret": None if spy_ret is None else round(spy_ret, 4),
+                     "alpha_now": None if spy_ret is None else round(ret - spy_ret, 4),
+                     "hit50": bool(ret >= 0.5), "hit100": bool(ret >= 1.0), "hit150": bool(ret >= 1.5),
+                     "hit150_ever": bool(mfe >= 1.5), "hit50_ever": bool(mfe >= 0.5),
+                     "state_now": bucket_now(ret),
+                     "verdict": ("MOONSHOT ≥+150%" if mfe >= 1.5 else "hit +100%" if mfe >= 1.0 else
+                                 "hit +50%" if mfe >= 0.5 else "working" if ret >= 0 else "underwater"),
+                     "thesis": p.get("thesis", "") if isinstance(p, dict) else ""})
+    return rows
+
 # ---------------- outputs ----------------
 def build_outputs(root, cfg):
     src = os.path.join(root, cfg["source"]); rank_col = cfg["ranking_column"]
@@ -110,25 +155,28 @@ def build_outputs(root, cfg):
     if "dvol_m" not in df.columns and "log_dv" in df.columns: df["dvol_m"] = np.exp(df.log_dv) / 1e6
     if "mcap_b" not in df.columns and "mcap" in df.columns: df["mcap_b"] = pd.to_numeric(df.mcap, errors="coerce") / 1e9
     keys = [c["key"] for c in cfg["columns"]]
-    top = pd.concat([df[df.screen], df[~df.screen].head(cfg.get("top_n", 40))]).head(cfg.get("top_n", 40) + int(df.screen.sum()))
-    top = top.drop_duplicates("symbol").sort_values("rank")
-    rows = []
-    for _, r in top.iterrows():
-        row = {}
-        for k in keys:
-            v = r.get(k)
-            if isinstance(v, (np.floating, float)) and np.isnan(v): v = None
-            elif isinstance(v, (np.integer,)): v = int(v)
-            elif isinstance(v, (np.floating,)): v = round(float(v), 4)
-            elif isinstance(v, (np.bool_,)): v = bool(v)
-            row[k] = v
-        rows.append(row)
+    def clean(v):
+        if isinstance(v, (np.floating, float)) and np.isnan(v): return None
+        if isinstance(v, (np.integer,)): return int(v)
+        if isinstance(v, (np.floating,)): return round(float(v), 4)
+        if isinstance(v, (np.bool_,)): return bool(v)
+        return v
+    def to_rows(frame, cols):
+        return [{k: clean(r.get(k)) for k in cols} for _, r in frame.iterrows()]
+    if "rank6" not in df.columns and "s50_6m_raw" in df.columns:
+        df["rank6"] = df.s50_6m_raw.rank(ascending=False, method="first").astype(int)
+    full_keys = [k for k, _, _ in FULL_COLS if k in df.columns]
+    full_cols = [{"key": k, "label": l, "fmt": f} for k, l, f in FULL_COLS if k in df.columns]
+    recs = df[df.screen] if df.screen.any() else df.head(cfg.get("top_n", 40))
     stamp = None
     m = load_json(os.path.join(root, "results", "shortlists_v3.json")) or load_json(os.path.join(root, "results", "scores_meta_v2.json"))
     if m: stamp = m.get("score_date")
-    picks = list(df[df.screen].symbol) if df.screen.any() else list(df.symbol.head(20))
+    picks = [{"symbol": r.symbol, "rank": int(r["rank"]), "score": clean(r.score), "thesis": r.thesis}
+             for _, r in recs.iterrows()]
     return {"as_of": stamp, "universe_scored": int(len(df)), "ranking_column": rank_col,
-            "columns": cfg["columns"], "rows": rows, "n_screened": int(df.screen.sum())}, picks
+            "columns": cfg["columns"], "recommendations": to_rows(recs, keys),
+            "full_columns": full_cols, "full": to_rows(df, full_keys),
+            "n_screened": int(df.screen.sum()), "rows": to_rows(recs, keys)}, picks
 
 # ---------------- per model ----------------
 def build_model(entry):
@@ -211,11 +259,28 @@ def build_model(entry):
     hist = load_json(hist_path) or {}
     hm = hist.setdefault(m["id"], [])
     if out and out.get("as_of") and picks and not any(h["date"] == out["as_of"] for h in hm):
+        wide, _ = prices()
+        i0 = wide.index.get_indexer([pd.Timestamp(out["as_of"])], method="pad")[0]
+        for p in picks:  # persist entry price at snapshot so tracking never drifts with panel edits
+            if i0 >= 0 and p["symbol"] in wide.columns:
+                v = wide.iloc[i0][p["symbol"]]
+                p["entry_close"] = None if pd.isna(v) else round(float(v), 4)
         hm.append({"date": out["as_of"], "version": m["version"], "n": len(picks), "picks": picks})
+    tracking = []
     for h in hm:
-        h["forward"] = forward_perf(h["picks"], h["date"])
+        syms = [p["symbol"] if isinstance(p, dict) else p for p in h["picks"]]
+        h["forward"] = forward_perf(syms, h["date"])
+        rows = track_picks(h["picks"], h["date"])
+        for r in rows: r["vintage"] = h["date"]; r["version"] = h.get("version")
+        tracking.extend(rows)
+        if rows:
+            h["forward"]["median_mfe"] = round(float(np.median([r["mfe_pct"] for r in rows])), 4)
+            h["forward"]["median_mae"] = round(float(np.median([r["mae_pct"] for r in rows])), 4)
+            h["forward"]["hit150_ever"] = round(float(np.mean([r["hit150_ever"] for r in rows])), 4)
     json.dump(hist, open(hist_path, "w"), indent=0)
-    m["outputs_history"] = sorted(hm, key=lambda h: h["date"], reverse=True)
+    m["outputs_history"] = sorted([{k: v for k, v in h.items() if k != "picks"} | {"picks": [p["symbol"] if isinstance(p, dict) else p for p in h["picks"]]} for h in hm],
+                                  key=lambda h: h["date"], reverse=True)
+    m["tracking"] = sorted(tracking, key=lambda r: (r["vintage"], -r["ret_now"]), reverse=True)
     return m
 
 def main():

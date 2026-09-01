@@ -72,5 +72,25 @@ with forward performance recomputed from `data/ohlcv.parquet` on every run).
 }
 ```
 
+### outputs v2 (IBD-style, 2026-09-02) — additional keys on each model
+```jsonc
+"outputs": {
+  "full_columns": [{"key":"symbol","label":"Symbol","fmt":null}, {"key":"score","label":"Score 12m","fmt":"0.000"},
+                   {"key":"p150","label":"p(+150%)","fmt":"pct"}, ...],   // fmt: null | "0.000" | "pct" | "0.0" | "0"
+  "full": [ {...one row per scored name, keys = full_columns...} ],       // the WHOLE output (3,000+ rows)
+  "recommendations": [ {...rows that passed the production screen, keys = outputs.columns incl. thesis...} ],
+  "rows": "(alias of recommendations, kept for compatibility)"
+},
+"tracking": [ {                                   // one row per (vintage, pick); IBD-style forward tracking
+  "symbol":"EOSE","vintage":"2026-09-01","version":"v3","entry_date":"2026-09-01","entry_close":7.12,
+  "last_date":"2026-09-02","close":7.30,"ret_now":0.025,"mfe_pct":0.04,"mae_pct":-0.01,
+  "hi_since_date":"...","lo_since_date":"...","days_since":1,"sessions_since":1,"spy_ret":0.003,"alpha_now":0.022,
+  "hit50":false,"hit100":false,"hit150":false,"hit150_ever":false,"hit50_ever":false,
+  "state_now":"0..+50%","verdict":"working","thesis":"..." } ],
+"outputs_history[].forward": "+ median_mfe, median_mae, hit150_ever (per-vintage scoreboard)"
+```
+Snapshots persist each pick's `entry_close` at creation (data/model_outputs.json) so tracking never
+drifts with later panel revisions. Fractions everywhere (×100 on display).
+
 UI contract: the Models tab renders ONLY from this file; symbol cells link into the existing
 Companies/Fundamentals views via the dashboard's existing symbol-navigation helper.
