@@ -199,7 +199,11 @@ def track_picks(picks, start):
                      "state_now": bucket_now(ret),
                      "verdict": ("MOONSHOT ≥+150%" if mfe >= 1.5 else "hit +100%" if mfe >= 1.0 else
                                  "hit +50%" if mfe >= 0.5 else "working" if ret >= 0 else "underwater"),
-                     "thesis": p.get("thesis", "") if isinstance(p, dict) else ""})
+                     "thesis": p.get("thesis", "") if isinstance(p, dict) else "",
+                     "basket": bool(p.get("basket", False)) if isinstance(p, dict) else False,
+                     "name": p.get("name") if isinstance(p, dict) else None,
+                     "sector": p.get("sector") if isinstance(p, dict) else None,
+                     "rank": p.get("rank") if isinstance(p, dict) else None})
     return rows
 
 # ---------------- outputs ----------------
@@ -234,16 +238,26 @@ def build_outputs(root, cfg):
         df["rank6"] = df.s50_6m_raw.rank(ascending=False, method="first").astype(int)
     full_keys = [k for k, _, _ in FULL_COLS if k in df.columns]
     full_cols = [{"key": k, "label": l, "fmt": f} for k, l, f in FULL_COLS if k in df.columns]
-    recs = df[df.screen] if df.screen.any() else df.head(cfg.get("top_n", 40))
+    recs = (df[df.screen] if df.screen.any() else df.head(cfg.get("top_n", 40))).copy()
+    # core basket = the validated basket size (precision@K was measured at K=20): first K screened by score
+    K = int(cfg.get("basket_k", 20))
+    recs["basket"] = False
+    recs.iloc[:K, recs.columns.get_loc("basket")] = True
     stamp = None
     m = load_json(os.path.join(root, "results", "shortlists_v3.json")) or load_json(os.path.join(root, "results", "scores_meta_v2.json"))
     if m: stamp = m.get("score_date")
-    picks = [{"symbol": r.symbol, "rank": int(r["rank"]), "score": clean(r.score), "thesis": r.thesis}
+    picks = [{"symbol": r.symbol, "rank": int(r["rank"]), "score": clean(r.score), "thesis": r.thesis,
+              "basket": bool(r.basket), "name": r.get("name"), "sector": r.get("sector"),
+              "dvol_m": clean(r.get("dvol_m")), "mcap_b": clean(r.get("mcap_b"))}
              for _, r in recs.iterrows()]
+    rec_keys = keys + ["basket"] + [k for k in ("name", "sector") if k in df.columns and k not in keys]
+    # the whole scored universe stays on GitHub (owner decision 2026-09-02): the site shows picks only
+    full_url = cfg.get("full_url")
     return {"as_of": stamp, "universe_scored": int(len(df)), "ranking_column": rank_col,
-            "columns": cfg["columns"], "recommendations": to_rows(recs, keys),
-            "full_columns": full_cols, "full": to_rows(df, full_keys),
-            "n_screened": int(df.screen.sum()), "rows": to_rows(recs, keys)}, picks
+            "columns": cfg["columns"] + [{"key": "basket", "label": "Basket"}],
+            "recommendations": to_rows(recs, rec_keys), "basket_k": K, "n_basket": int(recs.basket.sum()),
+            "full_url": full_url, "full_columns": full_cols,
+            "n_screened": int(df.screen.sum()), "rows": to_rows(recs, rec_keys)}, picks
 
 # ---------------- per model ----------------
 def build_model(entry):

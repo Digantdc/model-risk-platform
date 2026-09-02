@@ -78,8 +78,11 @@ with forward performance recomputed from `data/ohlcv.parquet` on every run).
 "outputs": {
   "full_columns": [{"key":"symbol","label":"Symbol","fmt":null}, {"key":"score","label":"Score 12m","fmt":"0.000"},
                    {"key":"p150","label":"p(+150%)","fmt":"pct"}, ...],   // fmt: null | "0.000" | "pct" | "0.0" | "0"
-  "full": [ {...one row per scored name, keys = full_columns...} ],       // the WHOLE output (3,000+ rows)
-  "recommendations": [ {...rows that passed the production screen, keys = outputs.columns incl. thesis...} ],
+  "full_url": "https://github.com/.../results/scores_today_v3.csv",       // the WHOLE output stays on GitHub
+                                                                          // (owner decision 2026-09-02: site = picks only)
+  "recommendations": [ {...rows that passed the production screen, keys = outputs.columns incl. thesis,
+                        + basket (bool: first basket_k by score = validated core basket), name, sector...} ],
+  "basket_k": 20, "n_basket": 20,
   "rows": "(alias of recommendations, kept for compatibility)"
 },
 "tracking": [ {                                   // one row per (vintage, pick); IBD-style forward tracking
