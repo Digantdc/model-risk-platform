@@ -92,3 +92,9 @@ Existing learnings (do not redo): growth-model/validation/best_practice.md,
 - LIVE ALERTS ARE REAL: atr_pct PSI 0.54 (red), score PSI >0.10 for 8 months (amber), 8 open High (amber).
 - Owner next: review at http://127.0.0.1:8799/#mrm ; on "publish" → remove .deploy-hold + deploy_public.sh + push both repos.
   Then moonshot E0 delisted-name probe (Yahoo allowed for delisted names only). Open: MODEL_TIERING_POLICY.md prose vs policy.json.
+
+## History rewritten 2026-09-02 (owner request: scrub source-document identifiers)
+- All commits were rewritten with a scrub script; main was force-pushed (old head 40085f4 → new head 3f525cb).
+- Any other clone or worktree of this repo made before the rewrite must NOT push its old history. Recover it with:
+  `git fetch origin && git rebase --onto origin/main <old-base> ` (or, with a clean tree, `git reset --hard origin/main`).
+  Working-tree content is identical apart from the scrubbed notes. Same applies to moonshot-odds-model (v3 tag moved too).
