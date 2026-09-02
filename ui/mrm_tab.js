@@ -50,21 +50,28 @@ const MRM_VAL_OPTS = [[0, 'Avg $ value: any'], [2e6, '≥ $2M/day'], [5e6, '≥ 
                       [5e7, '≥ $50M/day'], [1e8, '≥ $100M/day'], [2e8, '≥ $200M/day'], [5e8, '≥ $500M/day'],
                       [1e9, '≥ $1B/day'], [2e9, '≥ $2B/day'], [5e9, '≥ $5B/day'], [1e10, '≥ $10B/day']];
 const MRM_MODEL_FLOOR_M = 10;      // the model's own liquidity screen, $M/day (engine: liq_ok)
-/* IBD-style tracking table: key, label, numeric, tooltip */
-const MRM_TRK_COLS = [
-  ['symbol', 'Symbol', false, 'The pick — ＋ shortlists it (or click the row), click the symbol to open it in Companies, ↗ for TradingView'],
-  ['rank', '#', true, 'The pick\'s rank on its snapshot date — the model\'s own order'],
-  ['vintage', 'Vintage', false, 'Snapshot date the pick was published on; the chip is the model version that produced it'],
-  ['entry_close', 'Entry', true, 'Close on the snapshot date — the anchor every figure on the row is measured from (date on hover)'],
-  ['close', 'Now', true, 'Latest close (date on hover)'],
-  ['ret_now', 'Ret', true, 'Return from the entry close to the latest close — the stock\'s own move, never sign-flipped'],
-  ['mfe_pct', 'MFE', true, 'Maximum FAVOURABLE excursion: the best the pick ever got from entry, whatever it reads now (date on hover)'],
-  ['mae_pct', 'MAE', true, 'Maximum ADVERSE excursion: the worst the pick ever got from entry — the heat you had to sit through (date on hover)'],
-  ['alpha_now', 'vs SPY', true, 'Return minus SPY over the identical window (SPY\'s own move on hover)'],
-  ['days_since', 'Days', true, 'Calendar days since entry (trading sessions on hover)'],
-  ['state_now', 'State', false, 'Where the pick sits now, bucketed by return from entry'],
-  ['verdict', 'Verdict', false, 'MOONSHOT = touched +150% at some point (the model\'s target); hit +100 / +50 = touched that level; working = above entry; underwater = below entry. Hover for the path.'],
-  ['thesis', 'Why', false, 'The model\'s reasoning at the snapshot date — frozen, so what changes is the row beside it'],
+/* Results by vintage (outputs view): label, tooltip, numeric. The first two columns are
+   the row's identity and freeze on the left (see mrmFreezeCols). */
+const MRM_RES_COLS = [
+  ['Vintage', 'Scoring date — the snapshot the picks were published on'],
+  ['Set', 'Screen = every name that cleared the screen that day (outputs_history.forward); Core basket = the first K by score, the basket size the validation tested (forward_basket)'],
+  ['Ver', 'Model version that produced the list'],
+  ['Picks', 'Names in the set', 1],
+  ['Days', 'Calendar days from the snapshot to the latest close', 1],
+  ['Mean', 'Mean pick return since the snapshot close', 1],
+  ['Median', 'Median pick return', 1],
+  ['Med MFE', 'Median of each pick\'s best excursion from entry', 1],
+  ['Med MAE', 'Median of each pick\'s worst excursion from entry', 1],
+  ['Hit 50%', 'Share of picks up at least 50% now', 1],
+  ['Hit 100%', 'Share of picks up at least 100% now', 1],
+  ['Hit 150%', 'Share of picks up at least 150% now', 1],
+  ['150 ever', 'Share of picks that touched +150% at any point since entry — the model\'s target', 1],
+  ['% neg', 'Share of picks below their entry close', 1],
+  ['SPY', 'SPY over the identical window', 1],
+  ['vs SPY', 'Mean pick return minus SPY', 1],
+  ['EW univ', 'Equal-weight return of the whole scored universe over the same window', 1],
+  ['vs EW', 'Mean pick return minus the equal-weight universe', 1],
+  ['Picks', 'The set\'s symbols — hover +N for the rest'],
 ];
 const MRM_DEV_SECTIONS = [['purpose', 'Purpose'], ['use', 'Use'], ['business_need', 'Business need'],
                           ['data_inputs', 'Data inputs'], ['methodology', 'Methodology'], ['how_built', 'How it was built'],
@@ -184,10 +191,11 @@ const MRM = {
   cols: 'overview',          // inventory column set: overview | governance | all (also in the hash)
   sort: { key: 'id', dir: 'asc' },
   sev: '',                   // observations severity filter
-  out: mrmOutDefaults(),     // outputs view: toolbar filters, ranking basis, face, vintage, sorts
+  out: mrmOutDefaults(),     // outputs view: toolbar filters, ranking basis, face, sorts
   ui: mrmUiLoad(),           // collapse state of the two summaries (persisted)
   _wlKeys: [],               // virtual watchlist names this block put into WL.lists
   _noted: false,             // feed date handed to the freshness reference yet?
+  _raf: 0,                   // pending frame for the frozen-column repaint on resize
 };
 
 /* ---------------- loading ---------------- */
@@ -402,14 +410,16 @@ function mrmSymCell(sym) {
   return `<a class="sym mrm-sym" href="#" data-mrm-sym="${esc(sym)}" title="Open ${esc(sym)} in Companies (Fundamentals face)">${esc(dispSym(sym))}</a>` +
     `<a class="mrm-tv" href="${tvUrl(sym)}" target="_blank" rel="noopener" title="Open ${esc(sym)} on TradingView">↗</a>`;
 }
-/* the Symbol cell of a PICK row (recommendations, faces, tracking): the scanners' own
-   ＋/✓ shortlist mark — same store, same shared handler, consequence-free — then the
-   symbol, the core-basket badge, and the name beneath unless a Name column exists */
-function mrmPickCell(r, o, name) {
+/* the Symbol cell of a PICK row (recommendations, faces): the scanners' own ＋/✓
+   shortlist mark — same store, same shared handler, consequence-free — then the
+   symbol, the core-basket badge, and the name beneath unless a Name column exists.
+   `cls` adds the scanners' sticky-c so the cell freezes on the left (mrmFreezeCols). */
+function mrmPickCell(r, o, name, cls = '') {
   const sym = String(r.symbol || '');
-  if (!sym) return '<td class="mrm-symtd"><span class="muted">—</span></td>';
+  const tdc = `mrm-symtd${cls ? ' ' + cls : ''}`;
+  if (!sym) return `<td class="${tdc}"><span class="muted">—</span></td>`;
   const on = SHORTLIST.has(sym);
-  return `<td class="mrm-symtd">` +
+  return `<td class="${tdc}">` +
     `<span class="sl-mark${on ? ' on' : ''}" data-sym="${esc(sym)}" title="${on ? 'On the shortlist — click to drop it' : 'Shortlist this pick — the ✓ Shortlist filter on every tab reads the same list'}">${on ? '✓' : '＋'}</span>` +
     mrmSymCell(sym) + mrmBasketChip(r, o) +
     (name ? `<span class="hc-name" title="${esc(name)}">${esc(name)}</span>` : '') + `</td>`;
@@ -526,8 +536,20 @@ function mrmAfterRender() {
     try { history.replaceState(null, '', mrmHash()); } catch (e) { /* file:// */ }
   }
   if (typeof sizeTable === 'function') sizeTable();
+  mrmFreezeCols();
   const q = document.getElementById('mrm-q');
   if (q && MRM._focusQ) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); MRM._focusQ = false; }
+}
+/* THE FROZEN IDENTITY BLOCK, per table. Every outputs table sits in its own .mrm-tw
+   scrollport, so Companies' own freezeIdentityCols (sticky-c → sticky-on / sticky-edge,
+   `left` from the measured header widths, the 55% budget) runs once per scrollport and
+   the look is the scanners' own. The window's resize handler runs it on #table-wrap
+   first and would sum the header widths of EVERY table it finds there; the listener at
+   the foot of this block is registered later, so its frame callback lands after and
+   paints the per-table offsets last. */
+function mrmFreezeCols() {
+  if (state.tab !== 'mrm' || typeof freezeIdentityCols !== 'function') return;
+  document.querySelectorAll('#table-wrap .mrm-tw').forEach(tw => freezeIdentityCols(tw));
 }
 
 /* ---------------- inventory ---------------- */
@@ -912,14 +934,22 @@ function mrmFmtCol(v, col) {
   if (typeof v === 'number') return mrmNum(v);
   return esc(String(v));
 }
-/* ---------------- outputs (rebuilt 2026-09-02; picks-only + faces 2026-09-02) ----------------
+/* ---------------- outputs (rebuilt 2026-09-02; picks-only + faces; results-only) ----------------
    Two sections, recommendations first: the picks that passed the screen — shown with
    the model's own columns, or with Companies' Performance / Fundamentals / Capital
-   columns over the same rows (the "faces" below) — then IBD-style tracking of every
-   vintage's picks from the snapshot close forward, under a per-vintage scoreboard.
-   The WHOLE scored universe is no longer on the site (owner decision 2026-09-02: the
+   columns over the same rows (the "faces" below) — then RESULTS BY VINTAGE: every
+   scoring date scored forward from its close, the whole screen on one row and the core
+   basket on the next. The per-pick IBD-style tracking table that used to follow is
+   gone (owner decision 2026-09-02: results only) — models[].tracking stays in the feed
+   and is not rendered. The WHOLE scored universe is no longer on the site either (the
    site carries picks only); one line under the picks links the CSV in the model repo
    (outputs.full_url, else links.github + results/scores_today_v3.csv).
+
+   COLOUR AND FREEZE (2026-09-02). The Model face shades its score / probability
+   columns with the scanners' own heatStyle — anchored at the column's minimum over the
+   SHOWN rows so the ramp is a single hue, higher = stronger, and rescales with every
+   filter (mrmHeatRanges). Every table freezes its identity cells on the left with the
+   scanners' own sticky-c mechanism (mrmFreezeCols → freezeIdentityCols).
 
    One toolbar filters both sections. It is built from the scanner toolbar's own
    components — search box, watchlist picker, sector / market selects, the Avg-$-value
@@ -934,17 +964,16 @@ function mrmFmtCol(v, col) {
    in initEvents does the toggling for the mark (it fires first, same element); this
    block only keeps its own rows and button in step (mrmShortSync).
 
-   UNITS. Every forward return here (tracking rows, outputs_history.forward) is a
+   UNITS. Every forward return here (outputs_history.forward / forward_basket) is a
    FRACTION — 0.25 is +25% — and so is any output column whose fmt is "pct".
    KEYS BEYOND MODELS_SCHEMA.md v1, all tolerated when absent: outputs.recommendations
    (falls back to outputs.rows) with row-level basket / name / sector, outputs.basket_k /
-   n_basket / full_url, models[].tracking (rows carry name / sector / basket / rank), and
-   forward.median_mfe / median_mae / hit150_ever. */
+   n_basket / full_url, outputs_history[].forward_basket / n_basket / basket_picks, and
+   forward.median_mfe / median_mae / hit150_ever (on either forward block). */
 function mrmOutDefaults() {
   return { q: '', wl: '', sector: '', market: '', val: 0, short: false,
            screen: false, basis: '12m', floor: false, basket: false,
-           face: 'model', vintage: 'all', verdict: '',
-           sortRec: null, sortFace: null, sortTrk: null };
+           face: 'model', sortRec: null, sortFace: null };
 }
 function mrmOutRecs(o) {
   return Array.isArray(o.recommendations) ? o.recommendations : Array.isArray(o.rows) ? o.rows : null;
@@ -1006,8 +1035,6 @@ function mrmOutFilter(m, rows, opts = {}) {
     if (f.basket && !opts.skipBasket && r.basket !== true) return false;
     if (f.screen && !opts.skipScreen && c.screen !== undefined && c.screen !== true) return false;
     if (f.floor && !opts.skipFloor && mrmOutFloorOk(c) === false) return false;
-    if (opts.vintage && opts.vintage !== 'all' && String(r.vintage || '') !== opts.vintage) return false;
-    if (opts.verdict && String(r.verdict || '') !== opts.verdict) return false;
     return true;
   });
 }
@@ -1091,7 +1118,7 @@ function mrmOutToolbarHtml(m, o) {
     `<button type="button" id="mrm-oshort" class="${f.short && n ? 'active-btn' : ''}${n ? '' : ' mrm-dim'}" title="Show only the names on the shortlist — the same list every tab filters on with ✓ Shortlist. Mark a pick with its ＋ or by clicking its row.">✓ Shortlist${n ? ` (${n})` : ''}</button>` +
     `<button type="button" id="mrm-oshortclear" class="${n ? '' : 'hidden'}" title="Clear the shortlist — on every tab, since they share it">✕</button>` +
     `<div class="qchips">` +
-    (k ? chip('basket', `Top-${fmtInt(k)} basket`, cnt.basket, f.basket, `The core basket: the first ${fmtInt(k)} names by score on the snapshot date — the basket size the validation tested, so the out-of-time numbers belong to these rows. Filters the picks and the tracking below.`) : '') +
+    (k ? chip('basket', `Top-${fmtInt(k)} basket`, cnt.basket, f.basket, `The core basket: the first ${fmtInt(k)} names by score on the snapshot date — the basket size the validation tested, so the out-of-time numbers belong to these rows. Filters the picks; Results by vintage carries its own Core basket row.`) : '') +
     (cnt.screenFail ? chip('screen', 'Screen passed', cnt.screen, f.screen, 'Only the names that cleared the model\'s screen on the snapshot date') : '') +
     chip('basis:12m', 'Rank 12m', null, f.basis === '12m', 'Order the picks by the 12-month score — the model\'s primary ranking') +
     chip('basis:6m', 'Rank 6m', null, f.basis === '6m', 'Order the picks by the 6-month score') +
@@ -1148,33 +1175,66 @@ function mrmShortSync(sym) {
 }
 
 /* ---- generic output table (the model's own columns) ---- */
+/* Which of the model's columns take the sequential heat: an explicit `heat` flag on the
+   column definition wins; otherwise the scores and probabilities by name (score,
+   p150, s50_6m_raw, p50_6m …). Rank, size, liquidity and text stay plain. */
+function mrmHeatable(c) {
+  if (c.heat === false) return false;
+  if (c.heat === true) return true;
+  const probe = /score|prob|^p\d|^p\(/i;
+  return probe.test(String(c.key || '')) || probe.test(String(c.label || ''));
+}
+/* key → [min, max − min] over the SHOWN rows, so heatStyle(v, min, range) runs one hue
+   from 0 at the column's floor to full at its ceiling; a flat column gets no colour */
+function mrmHeatRanges(cols, rows) {
+  const out = {};
+  for (const c of cols) {
+    if (!mrmHeatable(c)) continue;
+    let lo = Infinity, hi = -Infinity;
+    for (const r of rows) {
+      const v = r && r[c.key];
+      if (typeof v === 'number' && isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    }
+    if (hi > lo) out[c.key] = [lo, hi - lo];
+  }
+  return out;
+}
 function mrmOutTableHtml(m, o, tab, cols, rows, sort, empty) {
   const numCols = new Set();
   const probe = rows.slice(0, 300);
   for (const c of cols) if (probe.some(r => typeof r[c.key] === 'number')) numCols.add(c.key);
-  const th = cols.map(c => {
+  const heat = mrmHeatRanges(cols, rows);
+  /* the frozen block: the leading run through the Symbol cell (＋ mark, symbol, basket
+     badge, name), or the first column where the feed carries no symbol */
+  const stickyN = Math.max(1, cols.findIndex(c => c.key === 'symbol') + 1);
+  const th = cols.map((c, ci) => {
     const on = sort && sort.key === c.key;
     const label = c.label || (c.key === 'symbol' ? 'Symbol' : c.key === 'rank' ? '#' : mrmLabel(c.key));
-    return `<th data-mrm-osort="${esc(c.key)}" data-mrm-otab="${tab}" class="${on ? 'sorted' : ''}${numCols.has(c.key) ? ' num' : ''}${c.key === 'thesis' ? ' mrm-th-wide' : ''}"` +
+    const cls = [on ? 'sorted' : '', numCols.has(c.key) ? 'num' : '', c.key === 'thesis' ? 'mrm-th-wide' : '', ci < stickyN ? 'sticky-c' : ''].filter(Boolean).join(' ');
+    return `<th data-mrm-osort="${esc(c.key)}" data-mrm-otab="${tab}" class="${cls}"` +
       ` title="${esc(c.tip || 'Sort by ' + label)}">${esc(label)}${on ? `<span class="arrow">${sort.dir === 'asc' ? '▲' : '▼'}</span>` : ''}</th>`;
   }).join('');
   const hasName = cols.some(c => c.key === 'name');
   const info = mrmSymInfo(m);
-  const cell = (r, c) => {
+  const cell = (r, c, ci) => {
     const v = r[c.key];
-    if (c.key === 'symbol') return mrmPickCell(r, o, hasName ? '' : (r.name || (info.get(String(v)) || {}).name || ''));
-    if (c.key === 'name') return `<td class="mrm-nm" title="${esc(v || '')}">${isNil(v) || v === '' ? '<span class="muted">—</span>' : esc(v)}</td>`;
+    const stick = ci < stickyN ? 'sticky-c' : '';
+    if (c.key === 'symbol') return mrmPickCell(r, o, hasName ? '' : (r.name || (info.get(String(v)) || {}).name || ''), stick);
+    if (c.key === 'name') return `<td class="mrm-nm${stick ? ' ' + stick : ''}" title="${esc(v || '')}">${isNil(v) || v === '' ? '<span class="muted">—</span>' : esc(v)}</td>`;
     if (c.key === 'tier' && !isNil(v)) {
       const t = String(v).toUpperCase();
       const cls = t === 'A' || t === '1' ? 'chip-green' : t === 'B' || t === '2' ? 'chip-blue' : t === 'C' || t === '3' ? 'chip-amber' : 'chip-grey';
-      return `<td><span class="chip ${cls}">${esc(v)}</span></td>`;
+      return `<td class="${stick}"><span class="chip ${cls}">${esc(v)}</span></td>`;
     }
     if (c.key === 'thesis' || c.key === 'why' || c.key === 'note') return `<td class="mrm-wrap mrm-thesis">${isNil(v) || v === '' ? '<span class="muted">—</span>' : esc(v)}</td>`;
-    if (c.key === 'flags' && v) return `<td>${String(v).split(/[,;|]\s*/).filter(Boolean).map(x => `<span class="chip chip-grey">${esc(x)}</span>`).join(' ')}</td>`;
-    return `<td${numCols.has(c.key) ? ' class="num"' : ''}>${mrmFmtCol(v, c)}</td>`;
+    if (c.key === 'flags' && v) return `<td class="${stick}">${String(v).split(/[,;|]\s*/).filter(Boolean).map(x => `<span class="chip chip-grey">${esc(x)}</span>`).join(' ')}</td>`;
+    const hr = heat[c.key];
+    const style = hr && typeof v === 'number' && isFinite(v) ? heatStyle(v, hr[0], hr[1]) : '';
+    const cls = [numCols.has(c.key) ? 'num' : '', stick].filter(Boolean).join(' ');
+    return `<td${cls ? ` class="${cls}"` : ''}${style ? ` style="${style}"` : ''}>${mrmFmtCol(v, c)}</td>`;
   };
   return `<div class="mrm-tw"><table class="scanner mrm-t"><thead><tr>${th}</tr></thead><tbody>` +
-    (rows.map(r => `<tr data-mrm-pick="${esc(r.symbol || '')}" class="${SHORTLIST.has(String(r.symbol)) ? 'row-marked' : ''}">${cols.map(c => cell(r, c)).join('')}</tr>`).join('') ||
+    (rows.map(r => `<tr data-mrm-pick="${esc(r.symbol || '')}" class="${SHORTLIST.has(String(r.symbol)) ? 'row-marked' : ''}">${cols.map((c, ci) => cell(r, c, ci)).join('')}</tr>`).join('') ||
       `<tr><td colspan="${cols.length}" class="hc-empty">${esc(empty || 'No rows match the filters.')}</td></tr>`) +
     `</tbody></table></div>`;
 }
@@ -1240,27 +1300,34 @@ function mrmFaceTableHtml(m, o, recs) {
   const sort = MRM.out.sortFace;
   const sortCol = sort && cols.find(c => c.key === sort.key);
   if (sortCol) pairs.sort((a, b) => compareVals(sortValOf(a[1], sortCol), sortValOf(b[1], sortCol), sort.dir));
-  const th = cols.map(col => {
+  /* the frozen block, Companies' own rule: the contiguous leading run of identity
+     columns (symbol, name, sector, close …), the first column where there is none;
+     freezeIdentityCols then keeps as many as fit its budget */
+  let stickyN = 0;
+  while (stickyN < cols.length && cols[stickyN].identity) stickyN++;
+  if (!stickyN && cols.length) stickyN = 1;
+  const th = cols.map((col, ci) => {
     const on = sortCol && sortCol.key === col.key;
     const cls = [col.num ? 'num' : '', on ? 'sorted' : '', col.hideNarrow ? 'col-hide-narrow' : '',
-                 col.gate ? `gate-start gate-${col.gate}` : ''].filter(Boolean).join(' ');
+                 ci < stickyN ? 'sticky-c' : '', col.gate ? `gate-start gate-${col.gate}` : ''].filter(Boolean).join(' ');
     const band = col.gate ? `<span class="gate-tag" data-tip="${esc(GATE_TIP[col.gate] || col.gateLabel || '')}">${esc(col.gateLabel || '')}</span>` : '';
     return `<th data-mrm-osort="${esc(col.key)}" data-mrm-otab="face" class="${cls}" title="${esc(tipShort(col.tip || col.label))}">` +
       `${band}${esc(col.label)}${on ? `<span class="arrow">${sort.dir === 'asc' ? '▲' : '▼'}</span>` : ''}</th>`;
   }).join('');
-  const td = (col, r, row) => {
-    if (col.key === 'symbol') return mrmPickCell(r, o, hasName ? '' : (row.name || r.name || ''));
+  const td = (col, ci, r, row) => {
+    const stick = ci < stickyN ? 'sticky-c' : '';
+    if (col.key === 'symbol') return mrmPickCell(r, o, hasName ? '' : (row.name || r.name || ''), stick);
     const v = row[col.key];
     let html = col.render ? col.render(v, row) : (isNil(v) ? '—' : esc(v));
     const style = col.heat ? heatStyle(v, col.heat[0], col.heat[1]) : col.heatPct ? heatStyle(row[col.heatPct], 50, 50) : '';
     if (col.clip && html !== '') html = `<span class="clip" title="${esc(isNil(v) ? '' : v)}">${html}</span>`;
-    const cls = [col.num ? 'num' : '', col.tdClass || '', col.hideNarrow ? 'col-hide-narrow' : '',
+    const cls = [col.num ? 'num' : '', col.tdClass || '', col.hideNarrow ? 'col-hide-narrow' : '', stick,
                  col.gate ? `gate-start gate-${col.gate}` : '',
                  col.cellClass ? (col.cellClass(v, row) || '') : ''].filter(Boolean).join(' ');
     return `<td class="${cls}"${style ? ` style="${style}"` : ''}>${html}</td>`;
   };
   const trs = pairs.map(([r, row]) =>
-    `<tr data-mrm-pick="${esc(r.symbol)}" class="${SHORTLIST.has(String(r.symbol)) ? 'row-marked' : ''}">${cols.map(col => td(col, r, row)).join('')}</tr>`).join('');
+    `<tr data-mrm-pick="${esc(r.symbol)}" class="${SHORTLIST.has(String(r.symbol)) ? 'row-marked' : ''}">${cols.map((col, ci) => td(col, ci, r, row)).join('')}</tr>`).join('');
   const note = missing.length
     ? `<div class="mrm-count"><span class="muted">${fmtInt(missing.length)} pick${missing.length === 1 ? '' : 's'} not on the Companies tape (below its $300M floor, or not scanned yet): </span>${missing.map(s => mrmSymCell(s)).join(' ')}</div>` : '';
   return `<div class="mrm-tw"><table class="scanner mrm-t mrm-face"><thead><tr>${th}</tr></thead><tbody>` +
@@ -1314,152 +1381,66 @@ function mrmRecsHtml(m, o) {
     mrmFaceBarHtml(m, o) + table + mrmFullNoteHtml(m, o) + `</section>`;
 }
 
-/* ---- section: tracking (IBD-style) ---- */
-function mrmVerdictCls(v) {
-  const s = String(v || '').toLowerCase();
-  if (/moonshot|150/.test(s)) return 'chip-green';
-  if (/hit/.test(s)) return 'mrm-chip-teal';
-  if (/underwater|fail|stop/.test(s)) return 'chip-red';
-  return 'chip-grey';                       // working, or anything unrecognised
-}
-function mrmVerdictRank(v) {
-  const s = String(v || '').toLowerCase();
-  return /moonshot/.test(s) ? 0 : /100/.test(s) ? 1 : /50/.test(s) ? 2 : /working/.test(s) ? 3 : /underwater/.test(s) ? 4 : 5;
-}
-function mrmStateNowCls(s) {
-  const t = String(s || '');
-  if (/150/.test(t) || /^\+100/.test(t)) return 'chip-green';
-  if (/^\+50/.test(t)) return 'mrm-chip-teal';
-  if (/^0/.test(t)) return 'chip-grey';
-  if (/^-25/.test(t)) return 'chip-amber';
-  if (/^</.test(t)) return 'chip-red';
-  return 'chip-grey';
-}
-function mrmVerdictTip(r) {
-  const bits = [];
-  if (r.hit150_ever) bits.push('touched +150% (the model\'s target) at some point');
-  else if (r.hit50_ever) bits.push('touched +50% at some point');
-  if (typeof r.mfe_pct === 'number') bits.push(`best ${fmtSignedPct(r.mfe_pct * 100)}${r.hi_since_date ? ' on ' + r.hi_since_date : ''}`);
-  if (typeof r.mae_pct === 'number') bits.push(`worst ${fmtSignedPct(r.mae_pct * 100)}${r.lo_since_date ? ' on ' + r.lo_since_date : ''}`);
-  if (typeof r.ret_now === 'number') bits.push(`now ${fmtSignedPct(r.ret_now * 100)}`);
-  return bits.join(' · ');
-}
-function mrmHeatPct(v, span) { return typeof v === 'number' ? heatStyle(v * 100, 0, span) : ''; }
-
-function mrmScoreboardHtml(hist) {
-  if (!hist.length) return '<div class="hc-empty">No vintages recorded yet.</div>';
-  const fr = h => (h && h.forward) || {};
+/* ---- section: results by vintage ----
+   One block per scoring date, two rows: the whole screen (outputs_history[].forward)
+   and the core basket (forward_basket — the first n_basket names by score, the basket
+   size the validation tested; its symbols are basket_picks, else forward_basket.picks,
+   else the head of the rank-ordered picks list). Every figure is scored forward from
+   that date's close to the latest close. The first two cells are the row's identity
+   and freeze on the left; the second row of a block leaves the vintage blank, the
+   grouped scanners' continuation-row convention. */
+function mrmResultRow(vin, set, h, f, n, picks, first) {
   const ex = (a, b) => (isNil(a) || isNil(b)) ? '<span class="muted">—</span>' : mrmFracPct(a - b);
-  const H = [
-    ['Vintage', 'Scoring date — click the row to filter the pick table below to this vintage'],
-    ['Ver', 'Model version that produced the list'],
-    ['Picks', 'Names published on that date', 1],
-    ['Days', 'Calendar days from the snapshot to the latest close', 1],
-    ['Mean', 'Mean pick return since the snapshot close', 1],
-    ['Median', 'Median pick return', 1],
-    ['Med MFE', 'Median of each pick\'s best excursion from entry', 1],
-    ['Med MAE', 'Median of each pick\'s worst excursion from entry', 1],
-    ['Hit 50%', 'Share of picks up at least 50% now', 1],
-    ['Hit 100%', 'Share of picks up at least 100% now', 1],
-    ['Hit 150%', 'Share of picks up at least 150% now', 1],
-    ['150 ever', 'Share of picks that touched +150% at any point since entry — the model\'s target', 1],
-    ['% neg', 'Share of picks below their entry close', 1],
-    ['SPY', 'SPY over the identical window', 1],
-    ['vs SPY', 'Mean pick return minus SPY', 1],
-    ['EW univ', 'Equal-weight return of the whole scored universe over the same window', 1],
-    ['vs EW', 'Mean pick return minus the equal-weight universe', 1],
-    ['Picks', 'The published list — hover +N for the rest'],
-  ];
-  const th = H.map(([l, tip, num]) => `<th${num ? ' class="num"' : ''} title="${esc(tip)}">${esc(l)}</th>`).join('');
-  const trs = hist.map(h => {
-    const f = fr(h);
-    const v = dayOf(h.date) || String(h.date || '');
-    const picks = Array.isArray(h.picks) ? h.picks : [];
-    const bw = (f.best || f.worst) ? ` title="${esc('best: ' + (f.best || []).map(x => `${x[0]} ${fmtSignedPct(x[1] * 100)}`).join(', ') + '\nworst: ' + (f.worst || []).map(x => `${x[0]} ${fmtSignedPct(x[1] * 100)}`).join(', '))}"` : '';
-    const young = !isNil(f.days) && f.days < 20
-      ? ` <span class="ibd-prov" data-tip="Only ${fmtInt(f.days)} days old — the model's horizon is 6–12 months, so nothing on this row is a finding yet">young</span>` : '';
-    return `<tr data-mrm-ovin="${esc(v)}" class="${MRM.out.vintage === v ? 'row-marked' : ''}"${bw}>` +
-      `<td><b>${esc(v || '—')}</b>${young}</td><td>${esc(h.version || '—')}</td>` +
-      `<td class="num">${fmtInt(isNil(h.n) ? picks.length : h.n)}</td><td class="num">${isNil(f.days) ? '—' : fmtInt(f.days)}</td>` +
-      `<td class="num">${mrmFracPct(f.mean_ret)}</td><td class="num">${mrmFracPct(f.median_ret)}</td>` +
-      `<td class="num">${mrmFracPct(f.median_mfe)}</td><td class="num">${mrmFracPct(f.median_mae)}</td>` +
-      `<td class="num">${mrmFracPct(f.hit50, false)}</td><td class="num">${mrmFracPct(f.hit100, false)}</td><td class="num">${mrmFracPct(f.hit150, false)}</td>` +
-      `<td class="num">${mrmFracPct(f.hit150_ever, false)}</td><td class="num">${mrmFracPct(f.pct_negative, false)}</td>` +
-      `<td class="num">${mrmFracPct(f.spy_ret)}</td><td class="num">${ex(f.mean_ret, f.spy_ret)}</td>` +
-      `<td class="num">${mrmFracPct(f.ew_universe_ret)}</td><td class="num">${ex(f.mean_ret, f.ew_universe_ret)}</td>` +
-      `<td class="mrm-picks">${picks.slice(0, 12).map(s => mrmSymCell(s)).join(' ')}${picks.length > 12 ? ` <span class="muted" title="${esc(picks.join(', '))}">+${picks.length - 12}</span>` : ''}</td></tr>`;
-  }).join('');
-  return `<div class="mrm-block-h">Vintage scoreboard <span class="muted">— one row per scoring date, scored forward to the latest close</span></div>` +
-    `<div class="mrm-tw"><table class="scanner mrm-t"><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table></div>`;
+  const bw = (f.best || f.worst)
+    ? ` title="${esc('best: ' + (f.best || []).map(x => `${x[0]} ${fmtSignedPct(x[1] * 100)}`).join(', ') + '\nworst: ' + (f.worst || []).map(x => `${x[0]} ${fmtSignedPct(x[1] * 100)}`).join(', '))}"` : '';
+  const young = first && !isNil(f.days) && f.days < 21
+    ? ` <span class="ibd-prov" data-tip="Only ${fmtInt(f.days)} days old — the model's horizon is 6–12 months, so nothing in this block is a finding yet">young</span>` : '';
+  const setCell = set === 'basket'
+    ? `<span class="chip mrm-chip-teal mrm-basket mrm-set" title="The first ${isNil(n) ? 'K' : fmtInt(n)} names by score on the snapshot date — the basket size the validation tested">Core basket</span>`
+    : `<b title="Every name that cleared the model's screen on the snapshot date">Screen</b>`;
+  return `<tr class="${first ? 'group-first' : ''}"${bw}>` +
+    `<td class="sticky-c">${first ? `<b>${esc(vin || '—')}</b>${young}` : ''}</td>` +
+    `<td class="sticky-c">${setCell}</td>` +
+    `<td>${esc(h.version || '—')}</td>` +
+    `<td class="num">${isNil(n) ? '—' : fmtInt(n)}</td><td class="num">${isNil(f.days) ? '—' : fmtInt(f.days)}</td>` +
+    `<td class="num">${mrmFracPct(f.mean_ret)}</td><td class="num">${mrmFracPct(f.median_ret)}</td>` +
+    `<td class="num">${mrmFracPct(f.median_mfe)}</td><td class="num">${mrmFracPct(f.median_mae)}</td>` +
+    `<td class="num">${mrmFracPct(f.hit50, false)}</td><td class="num">${mrmFracPct(f.hit100, false)}</td><td class="num">${mrmFracPct(f.hit150, false)}</td>` +
+    `<td class="num">${mrmFracPct(f.hit150_ever, false)}</td><td class="num">${mrmFracPct(f.pct_negative, false)}</td>` +
+    `<td class="num">${mrmFracPct(f.spy_ret)}</td><td class="num">${ex(f.mean_ret, f.spy_ret)}</td>` +
+    `<td class="num">${mrmFracPct(f.ew_universe_ret)}</td><td class="num">${ex(f.mean_ret, f.ew_universe_ret)}</td>` +
+    `<td class="mrm-picks">${picks.slice(0, 12).map(s => mrmSymCell(s)).join(' ')}${picks.length > 12 ? ` <span class="muted" title="${esc(picks.join(', '))}">+${picks.length - 12}</span>` : ''}</td></tr>`;
 }
-function mrmTrkTableHtml(m, o, rows) {
-  const sort = MRM.out.sortTrk;
-  const info = mrmSymInfo(m);
-  const th = MRM_TRK_COLS.map(([k, label, num, tip]) => {
-    const on = sort && sort.key === k;
-    return `<th data-mrm-osort="${k}" data-mrm-otab="trk" class="${on ? 'sorted' : ''}${num ? ' num' : ''}${k === 'thesis' ? ' mrm-th-wide' : ''}" title="${esc(tip)}">${esc(label)}${on ? `<span class="arrow">${sort.dir === 'asc' ? '▲' : '▼'}</span>` : ''}</th>`;
-  }).join('');
-  const pctTd = (v, span, title) => `<td class="num" style="${mrmHeatPct(v, span)}"${title ? ` title="${esc(title)}"` : ''}>${mrmFracPct(v)}</td>`;
-  const trs = rows.map(r => {
-    const sym = String(r.symbol || '');
-    return `<tr data-mrm-pick="${esc(sym)}" class="${SHORTLIST.has(sym) ? 'row-marked' : ''}">` +
-      mrmPickCell(r, o, r.name || (info.get(sym) || {}).name || '') +
-      `<td class="num">${isNil(r.rank) ? '<span class="muted">—</span>' : fmtInt(r.rank)}</td>` +
-      `<td class="mrm-symtd"><b>${esc(r.vintage || '—')}</b>${r.version ? ` <span class="chip chip-grey">${esc(r.version)}</span>` : ''}</td>` +
-      `<td class="num" title="entry ${esc(r.entry_date || '—')}">${isNil(r.entry_close) ? '—' : fmtNum(r.entry_close, 2)}</td>` +
-      `<td class="num" title="last close ${esc(r.last_date || '—')}">${isNil(r.close) ? '—' : fmtNum(r.close, 2)}</td>` +
-      pctTd(r.ret_now, 50) +
-      pctTd(r.mfe_pct, 50, r.hi_since_date ? `high on ${r.hi_since_date}` : '') +
-      pctTd(r.mae_pct, 50, r.lo_since_date ? `low on ${r.lo_since_date}` : '') +
-      pctTd(r.alpha_now, 30, `SPY ${isNil(r.spy_ret) ? 'n/a' : fmtSignedPct(r.spy_ret * 100)} over the same window`) +
-      `<td class="num"${isNil(r.sessions_since) ? '' : ` title="${fmtInt(r.sessions_since)} trading sessions"`}>${isNil(r.days_since) ? '—' : fmtInt(r.days_since)}</td>` +
-      `<td>${isNil(r.state_now) ? '<span class="muted">—</span>' : `<span class="chip ${mrmStateNowCls(r.state_now)}">${esc(r.state_now)}</span>`}</td>` +
-      `<td>${isNil(r.verdict) ? '<span class="muted">—</span>' : `<span class="chip ${mrmVerdictCls(r.verdict)}" title="${esc(mrmVerdictTip(r))}">${esc(r.verdict)}</span>`}</td>` +
-      `<td class="mrm-wrap mrm-thesis">${r.thesis ? esc(r.thesis) : '<span class="muted">—</span>'}</td>` +
-      `</tr>`;
-  }).join('');
-  return `<div class="mrm-tw"><table class="scanner mrm-t"><thead><tr>${th}</tr></thead><tbody>` +
-    (trs || `<tr><td colspan="${MRM_TRK_COLS.length}" class="hc-empty">No picks match the filters.</td></tr>`) + `</tbody></table></div>`;
-}
-function mrmTrackingHtml(m) {
+function mrmResultsHtml(m) {
   const hist = Array.isArray(m.outputs_history)
     ? m.outputs_history.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))) : [];
-  const trk = Array.isArray(m.tracking) ? m.tracking : [];
-  if (!hist.length && !trk.length) return '';
-  const vintages = [...new Set(hist.map(h => dayOf(h.date) || String(h.date || ''))
-    .concat(trk.map(r => String(r.vintage || ''))).filter(Boolean))].sort().reverse();
-  if (MRM.out.vintage !== 'all' && !vintages.includes(MRM.out.vintage)) MRM.out.vintage = 'all';
-  let html = `<section class="mrm-card mrm-out-sec mrm-track"><div class="hc-head">Tracking <span class="hc-count">IBD-style</span>` +
-    `<span class="muted mrm-head-meta"><b>${fmtInt(vintages.length)}</b> vintage${vintages.length === 1 ? '' : 's'} · <b>${fmtInt(trk.length)}</b> pick rows</span>` +
-    `<span class="info" data-tip="Every scoring date's pick list, scored forward from that date's close to the latest close — the treatment the IBD tabs give an external call. Hit 50/100/150 = share of picks up at least that much NOW; 150 ever = share that touched +150% at any point (the model's target). vs SPY / vs EW = mean pick return minus the benchmark over the identical window. Returns are the stock's own, never sign-flipped. Young vintages say nothing yet — the model's horizon is months, not days.">ⓘ</span></div>` +
-    mrmScoreboardHtml(hist);
-  const inVin = MRM.out.vintage === 'all' ? trk : trk.filter(r => String(r.vintage || '') === MRM.out.vintage);
-  const vCounts = {};
-  for (const r of inVin) { const k = String(r.verdict || '—'); vCounts[k] = (vCounts[k] || 0) + 1; }
-  const pill = (v, label, n) =>
-    `<button type="button" class="mrm-pill mrm-pill-sm${MRM.out.vintage === v ? ' active' : ''}" data-mrm-ovin="${esc(v)}">${esc(label)} <b>${fmtInt(n)}</b></button>`;
-  html += `<div class="mrm-vinbar"><span class="muted">Vintage:</span>${pill('all', 'All', trk.length)}` +
-    vintages.map(v => pill(v, v, trk.filter(r => String(r.vintage || '') === v).length)).join('') +
-    `<span class="mrm-vchips">` + Object.keys(vCounts).sort((a, b) => mrmVerdictRank(a) - mrmVerdictRank(b)).map(k =>
-      `<button type="button" class="chip ${mrmVerdictCls(k)} mrm-vchip${MRM.out.verdict === k ? ' mrm-vchip-on' : ''}" data-mrm-overdict="${esc(k)}" title="Click to show only these picks">${esc(k)} <b>${fmtInt(vCounts[k])}</b></button>`).join('') +
-    `</span></div>`;
-  if (!trk.length) {
-    return html + `<div class="hc-empty">Per-pick tracking (<code>models[].tracking</code>) not provided by the engine yet — only the vintage scoreboard above.</div></section>`;
-  }
-  const rows = mrmOutSorted(mrmOutFilter(m, trk, { vintage: MRM.out.vintage, verdict: MRM.out.verdict }), MRM.out.sortTrk, null);
-  return html + `<div class="mrm-count"><b>${fmtInt(rows.length)}</b> of ${fmtInt(trk.length)} pick rows` +
-    `<span class="muted"> · toolbar filters apply · click a header to sort · ＋ or a row click shortlists</span></div>` + mrmTrkTableHtml(m, m.outputs || {}, rows) + `</section>`;
+  if (!hist.length) return '';
+  const th = MRM_RES_COLS.map(([l, tip, num], i) =>
+    `<th class="${[i < 2 ? 'sticky-c' : '', num ? 'num' : ''].filter(Boolean).join(' ')}" title="${esc(tip)}">${esc(l)}</th>`).join('');
+  const trs = hist.map(h => {
+    const vin = dayOf(h.date) || String(h.date || '');
+    const picks = Array.isArray(h.picks) ? h.picks : [];
+    const f = h.forward || {}, fb = h.forward_basket;
+    const k = isNil(h.n_basket) ? (fb ? fb.n : null) : h.n_basket;
+    const bPicks = Array.isArray(h.basket_picks) ? h.basket_picks
+      : (fb && Array.isArray(fb.picks)) ? fb.picks : picks.slice(0, k || 0);
+    return mrmResultRow(vin, 'screen', h, f, isNil(h.n) ? picks.length : h.n, picks, true) +
+      (fb ? mrmResultRow(vin, 'basket', h, fb, isNil(k) ? bPicks.length : k, bPicks, false) : '');
+  }).join('');
+  return `<section class="mrm-card mrm-out-sec"><div class="hc-head">Results by vintage` +
+    ` <span class="hc-count">${fmtInt(hist.length)} vintage${hist.length === 1 ? '' : 's'}</span>` +
+    `<span class="muted mrm-head-meta">one block per scoring date · <b>Screen</b> = every name that passed · <b>Core basket</b> = the first K by score · scored forward to the latest close</span>` +
+    `<span class="info" data-tip="Every scoring date's list, scored forward from that date's close to the latest close. Two rows a date: Screen = every name that cleared the screen; Core basket = the first K by score, the basket size the validation tested. Hit 50/100/150 = share of picks up at least that much NOW; 150 ever = share that touched +150% at any point (the model's target); Med MFE / MAE = the median pick's best and worst excursion from entry. vs SPY / vs EW = mean pick return minus the benchmark over the identical window. Returns are the stock's own, never sign-flipped. Young vintages say nothing yet — the model's horizon is months, not days.">ⓘ</span></div>` +
+    `<div class="mrm-tw"><table class="scanner mrm-t mrm-res"><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table></div></section>`;
 }
 
 /* ---- page ---- */
 function mrmOutBodyHtml(m) {
-  const o = m.outputs || {};
-  return mrmRecsHtml(m, o) + mrmTrackingHtml(m);
+  return mrmRecsHtml(m, m.outputs || {}) + mrmResultsHtml(m);
 }
 function mrmOutputsHtml(m) {
   const hist = Array.isArray(m.outputs_history) ? m.outputs_history : [];
-  const trk = Array.isArray(m.tracking) ? m.tracking : [];
-  if (!m.outputs && !hist.length && !trk.length) return mrmEmpty('Outputs');
+  if (!m.outputs && !hist.length) return mrmEmpty('Outputs');
   return mrmOutToolbarHtml(m, m.outputs || {}) + `<div id="mrm-out">${mrmOutBodyHtml(m)}</div>`;
 }
 /* filter / sort / face changes repaint the two sections only — never the toolbar */
@@ -1470,6 +1451,7 @@ function mrmRefreshOutputs() {
   el.innerHTML = mrmOutBodyHtml(m);
   mrmSyncOutToolbar(m, m.outputs || {});
   if (typeof sizeTable === 'function') sizeTable();
+  mrmFreezeCols();
 }
 
 function mrmVersionsHtml(m) {
@@ -1659,6 +1641,13 @@ TABS.mrm = {
     mrmApplyRoute(r);
     if (state.tab !== 'mrm') switchTab('mrm'); else render();
   });
+  // the frozen columns follow the window — registered after the scanners' own resize
+  // repaint, so this frame callback runs after it (see mrmFreezeCols)
+  window.addEventListener('resize', () => {
+    if (state.tab !== 'mrm') return;
+    cancelAnimationFrame(MRM._raf);
+    MRM._raf = requestAnimationFrame(mrmFreezeCols);
+  });
   // the nav button always returns to the inventory; capture runs before switchTab
   document.querySelectorAll('.nav-item[data-tab="mrm"]').forEach(b =>
     b.addEventListener('click', () => { MRM.view = 'inventory'; }, true));
@@ -1674,7 +1663,7 @@ TABS.mrm = {
     if ((el = t.closest('[data-mrm-cols]'))) { e.preventDefault(); mrmSetCols(el.dataset.mrmCols); return; }
     if ((el = t.closest('[data-mrm-sub]'))) { e.preventDefault(); mrmGo('model', MRM.modelId, el.dataset.mrmSub); return; }
     if ((el = t.closest('[data-mrm-sev]'))) { MRM.sev = el.dataset.mrmSev; render(); return; }
-    // outputs view — toolbar chips, faces, Companies hand-offs, vintage / verdict chips, picker
+    // outputs view — toolbar chips, faces, Companies hand-offs, picker
     if ((el = t.closest('[data-mrm-ochip]'))) { mrmOutChip(el.dataset.mrmOchip); return; }
     if ((el = t.closest('[data-mrm-face]'))) { MRM.out.face = el.dataset.mrmFace; MRM.out.sortFace = null; mrmRefreshOutputs(); return; }
     if ((el = t.closest('[data-mrm-cos]'))) { mrmOpenCompanies(mrmModel(MRM.modelId), el.dataset.mrmCos); return; }
@@ -1682,8 +1671,6 @@ TABS.mrm = {
     // ＋/✓: the shared #table-wrap handler in initEvents (registered first, same element)
     // has already toggled the store — only this view's rows and button need syncing
     if ((el = t.closest('.sl-mark[data-sym]'))) { mrmShortSync(el.dataset.sym); return; }
-    if ((el = t.closest('[data-mrm-overdict]'))) { const v = el.dataset.mrmOverdict; MRM.out.verdict = MRM.out.verdict === v ? '' : v; mrmRefreshOutputs(); return; }
-    if ((el = t.closest('button[data-mrm-ovin]'))) { MRM.out.vintage = el.dataset.mrmOvin; MRM.out.verdict = ''; mrmRefreshOutputs(); return; }
     if ((el = t.closest('#mrm-wl'))) {
       e.stopPropagation();               // the document-level close-outside handler would shut it at once
       openWlPicker(el, MRM.out.wl, 'All watchlists', v => { MRM.out.wl = v; mrmRefreshOutputs(); });
@@ -1706,17 +1693,16 @@ TABS.mrm = {
       mrmRefreshInventory(); return;
     }
     if ((el = t.closest('th[data-mrm-osort]'))) {
-      // one sort per table (recommendations / a Companies face / tracking); numeric
-      // columns open biggest-first, text ones A→Z; a third click restores the engine's order
+      // one sort per table (recommendations / a Companies face); numeric columns
+      // open biggest-first, text ones A→Z; a third click restores the engine's order
       const k = el.dataset.mrmOsort;
-      const skey = { face: 'sortFace', trk: 'sortTrk' }[el.dataset.mrmOtab] || 'sortRec';
+      const skey = el.dataset.mrmOtab === 'face' ? 'sortFace' : 'sortRec';
       const cur = MRM.out[skey];
       const first = el.classList.contains('num') ? 'desc' : 'asc', second = first === 'desc' ? 'asc' : 'desc';
       MRM.out[skey] = !cur || cur.key !== k ? { key: k, dir: first } : cur.dir === first ? { key: k, dir: second } : null;
       mrmRefreshOutputs(); return;
     }
     if (t.closest('a, input, button, label, select, [data-tip], .sl-mark')) return;
-    if ((el = t.closest('tr[data-mrm-ovin]'))) { const v = el.dataset.mrmOvin; MRM.out.vintage = MRM.out.vintage === v ? 'all' : v; MRM.out.verdict = ''; mrmRefreshOutputs(); return; }
     // a pick row is its own shortlist mark, as on Companies: inert cell space toggles it
     if ((el = t.closest('tr[data-mrm-pick]'))) { const s = el.dataset.mrmPick; if (!s) return; shortToggle(s); syncShortBtns(); mrmShortSync(s); return; }
     if ((el = t.closest('tr[data-mrm-row]'))) mrmGo('model', el.dataset.mrmRow, MRM_DEFAULT_SUB);

@@ -359,10 +359,14 @@ def build_model(entry):
         rows = track_picks(h["picks"], h["date"])
         for r in rows: r["vintage"] = h["date"]; r["version"] = h.get("version")
         tracking.extend(rows)
-        if rows:
-            h["forward"]["median_mfe"] = round(float(np.median([r["mfe_pct"] for r in rows])), 4)
-            h["forward"]["median_mae"] = round(float(np.median([r["mae_pct"] for r in rows])), 4)
-            h["forward"]["hit150_ever"] = round(float(np.mean([r["hit150_ever"] for r in rows])), 4)
+        def excursions(rs, fwd):
+            if rs and fwd:
+                fwd["median_mfe"] = round(float(np.median([r["mfe_pct"] for r in rs])), 4)
+                fwd["median_mae"] = round(float(np.median([r["mae_pct"] for r in rs])), 4)
+                fwd["hit150_ever"] = round(float(np.mean([r["hit150_ever"] for r in rs])), 4)
+        excursions(rows, h["forward"])
+        excursions([r for r in rows if r.get("basket")], h.get("forward_basket"))
+        h["basket_picks"] = bsyms
     json.dump(hist, open(hist_path, "w"), indent=0)
     m["outputs_history"] = sorted([{k: v for k, v in h.items() if k != "picks"} | {"picks": [p["symbol"] if isinstance(p, dict) else p for p in h["picks"]]} for h in hm],
                                   key=lambda h: h["date"], reverse=True)

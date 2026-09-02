@@ -262,15 +262,13 @@ table.mrm-cmp td { white-space: normal; vertical-align: top; min-width: 200px; l
 .mrm-more { display: flex; gap: 8px; align-items: center; padding: 8px 0 2px; font-size: 12px; }
 .chip.mrm-chip-teal { background: rgba(13,148,136,.14); color: #0f766e; }
 :root[data-theme="dark"] .chip.mrm-chip-teal { background: rgba(45,212,191,.16); color: #5eead4; }
-.mrm-vinbar { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin: 12px 0 6px; font-size: 12px; }
-.mrm-vchips { display: inline-flex; gap: 5px; flex-wrap: wrap; margin-left: auto; align-items: center; }
-.mrm-vchip { font: inherit; border: 1px solid transparent; cursor: pointer; }
-.mrm-vchip b { font-weight: 800; margin-left: 2px; }
-.mrm-vchip.mrm-vchip-on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-table.mrm-t tr[data-mrm-ovin] { cursor: pointer; }
-table.mrm-t tr[data-mrm-ovin].row-marked td { background: var(--accent-soft); }
 td.mrm-nm { white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
-.mrm-track .mrm-block-h { margin-top: 4px; }
+/* Results by vintage: the Set cell's chip at table size, not the badge's 10px */
+.mrm-set { font-size: 11px; margin-left: 0; vertical-align: 0; }
+/* Frozen identity columns (2026-09-02) need nothing of their own: every outputs table
+   is a table.scanner inside its own .mrm-tw scrollport, so the scanners' sticky-c /
+   sticky-on / sticky-edge rules and tokens (--panel, --border, --sel-block) apply as
+   they stand — mrmFreezeCols runs Companies' freezeIdentityCols per scrollport. */
 
 /* picks-only outputs (2026-09-02): basket badge, the scanners' ＋/✓ mark on pick rows,
    the face bar (Companies column sets + hand-off buttons), the GitHub note, and the
