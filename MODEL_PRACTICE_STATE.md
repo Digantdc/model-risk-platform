@@ -55,4 +55,11 @@ Existing learnings (do not redo): growth-model/validation/best_practice.md,
 - Main: merge A→SKILL.md, consolidate, commit repos, memory update, report. Deploy: HOLD.
 
 ## Status
-- [x] A1 · [x] A2 · [x] B1 · [x] B2 · [x] C · [x] D · [ ] E · [x] merge · [ ] commit · [ ] owner review
+- [x] A1 · [x] A2 · [x] B1 · [x] B2 · [x] C · [x] D · [x] E · [x] merge · [x] commit · [ ] owner review
+
+## Owner review (pending)
+- Review http://127.0.0.1:8799/#mrm — Overview | Governance | All pills, Region/Used-for filters, top picks, perf chips.
+- On "publish": bump nothing further (already ?v=310/138), remove sp500-dashboard/.deploy-hold, run deploy_public.sh;
+  push growth-model + model-risk-platform (commits are local only: 0a1caed/+plan, d46d48d/+docs).
+- Open: only M-001 registered (filters single-valued); iCloud source documents still EPERM (extracts used);
+  regulations.md items tagged (verify) need a check before quoting; E0 delisted-name probe is the first moonshot experiment.
