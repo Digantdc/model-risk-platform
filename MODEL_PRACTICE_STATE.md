@@ -52,7 +52,7 @@ Existing learnings (do not redo): growth-model/validation/best_practice.md,
 - D  platform plan → model-risk-platform/docs/PLATFORM_ENHANCEMENT_PLAN.md
 - E  summary table build → MODEL_CARD.json summary block, engine pass-through, MODELS_SCHEMA.md,
      app.js/styles.css MRM inventory redesign, index.html ?v= bump, localhost verify
-- A1b/A2b (2026-09-02, second pass on the ORIGINAL docs now at <local model-documents folder>/:
+- A1b/A2b (2026-09-02, second pass on the ORIGINAL docs now at <local model-documents folder>:
      tables + embedded figures + suite-comparison image; extracts/deltas/images in scratchpad mdocs/) → update lessons-*.md in place
 - Main: merge A→SKILL.md, consolidate, commit repos, memory update, report. Deploy: HOLD.
 
@@ -66,7 +66,7 @@ Existing learnings (do not redo): growth-model/validation/best_practice.md,
 - Open: only M-001 registered (filters single-valued); iCloud source documents still EPERM (extracts used);
   regulations.md items tagged (verify) need a check before quoting; E0 delisted-name probe is the first moonshot experiment.
 
-## Second pass (2026-09-02, originals in <local model-documents folder>/) — COMPLETE
+## Second pass (2026-09-02, originals in <local model-documents folder>) — COMPLETE
 - Deltas vs the earlier extracts: ~135KB of table rows + 59 embedded figures + the suite-comparison image
   (extraction script + deltas + images in the session scratchpad mdocs/; resume-points PDF has no model-doc content).
 - lessons-development.md 433→585 lines (table shapes, 21-figure catalogue, +9 failure patterns, suite table, 30 Qs);
