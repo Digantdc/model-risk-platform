@@ -75,3 +75,20 @@ Existing learnings (do not redo): growth-model/validation/best_practice.md,
   documentation-templates.md summary spec + optional coverage/strengths/limitations/data_refresh;
   PLATFORM_ENHANCEMENT_PLAN.md item 26 (suite-comparison columns). Leak scans clean.
 - BUILD HOLD: nothing from the plans is built until the owner approves; localhost table from lane E stays as shipped.
+
+## Build wave 1 (owner-approved 2026-09-02): platform plan items 1-5 — BUILT + VERIFIED on localhost (deploy held)
+- Owner decisions: build top-5 first; Yahoo allowed for DELISTED-name price history only (moonshot E0); deploy still held.
+- Contract: scratchpad TOP5_CONTRACT.md (schema_version 2: card_issues, panels, development.summary, validation.summary,
+  verdict_strip, calibration, monitoring_v2, alerts, policy.triggers).
+- [x] Lane DATA (done 2026-09-02, growth-model c346e53, model-risk-platform a1e4599; feed schema_version 2, panels ok, 0 card issues) → engine v2 + validate_card.py + policy.json + growth-model calibration_v1/monitor_v1 + card panels; commits both repos.
+- [x] Lane UI (done 2026-09-02, app.js?v=327 styles?v=148, verified vs fixture; real-feed re-check pending) → app.js/styles.css/index.html: dev summary, validation summary + verdict strip, card-issues chip, calibration
+  sub-view, monitoring v2 (PSI heat-strip, triggers, alerts strip, header chip). Verifies on localhost; .deploy-hold stays.
+- Next after wave 1: integrated verification by main session → owner review at http://127.0.0.1:8799/#mrm → E0 delisted probe.
+- Main-session verification vs the REAL feed (app.js?v=328, styles?v=149, zero console errors): development summary
+  (5 evidence tiles, build stamp, caveats), validation summary (may/must-not, top-3 findings → V-01, 8 open High),
+  verdict strip on every sub-view, calibration (13 points, plateau, instruction, ECE "0 by construction" note added
+  by main session), monitoring v2 (160 PSI cells × 13 months incl. now, 6 triggers, outcome floor 13.7% not_measurable
+  until 2027-09-01), inventory alerts strip deep-links to #mrm/M-001/monitoring, Alerts 3 chip/tile.
+- LIVE ALERTS ARE REAL: atr_pct PSI 0.54 (red), score PSI >0.10 for 8 months (amber), 8 open High (amber).
+- Owner next: review at http://127.0.0.1:8799/#mrm ; on "publish" → remove .deploy-hold + deploy_public.sh + push both repos.
+  Then moonshot E0 delisted-name probe (Yahoo allowed for delisted names only). Open: MODEL_TIERING_POLICY.md prose vs policy.json.
