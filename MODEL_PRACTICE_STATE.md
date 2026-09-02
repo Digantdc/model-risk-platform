@@ -1,0 +1,58 @@
+# MODEL PRACTICE ENGAGEMENT — state + resume protocol (started 2026-09-02)
+
+Resume rule: read THIS file only; never replay a transcript. Each lane writes its own
+`state/LANE_<X>.md` (≤25 lines: done / outputs / open). Main session consolidates.
+
+## Refined prompt (what the owner actually asked, made precise)
+1. LEARN: from the 11 professional model documents (dev docs + validation reports across
+   fraud ML, credit PD/LGD/CECL, CRE stress, rates/inflation pricing, crypto TRS + options,
+   MRM policy) + the Edge Lab dev/validation templates + CFA/FRM quant curriculum + ML/stats
+   practice → distil what separates high-performing models from average ones, how models
+   fail/drift, how populations change, calibration, monitoring, documentation, regulation.
+   HARD RULE: methodology only — no client names, portfolio figures, record counts, thresholds
+   or any number that identifies a source document may appear in any output.
+2. SKILL: package the learning as a reusable Claude skill `build-validate-models`
+   (~/.claude/skills/build-validate-models/SKILL.md + references/) usable for any future
+   model build or validation: lifecycle gates, technique selection by use case, feature
+   engineering + correlation/segmentation analysis, training/overfitting checks, metrics by
+   problem type, probability calibration, monitoring + drift, failure catalogue, regulations
+   by country, documentation templates (dev doc, validation report, model card, summary row).
+3. MOONSHOT: assess M-001 against those standards → ranked improvement plan (v4) with
+   experiments + pass criteria, token-efficient execution (detached runs, checkpoints).
+4. PLATFORM: assess the Models tab / MRM platform → ranked enhancement plan (features, UI,
+   functionality) incl. auto-generated dev/validation summaries, feature/correlation views,
+   calibration + drift dashboards, champion/challenger, observation workflow, reg mapping.
+5. BUILD NOW (localhost only, .deploy-hold stays): model summary table redesign so 100 models
+   can be understood at a glance — region/scope, problem statement (thesis), method, inputs,
+   output + horizon, top 2-3 current picks, headline performance, status/tier/rating, with a
+   column-set toggle (Overview | Governance | All) and region/used-for filters. Backed by a
+   `summary` block in MODEL_CARD.json (schema v2) passed through the engine with fallbacks.
+   Verify at http://127.0.0.1:8799/#mrm. Public deploy ONLY after owner approval.
+6. Token efficiency + speed: parallel lanes, compact prompts, state files, no re-reads.
+
+## Sources (read-only; extracts made by an earlier session)
+EXTRACTS_DIR="<session extracts dir, local only>"
+  DOC-A.txt (fraud/surveillance ML dev doc, 105KB) · DOC-B.txt (real-time fraud NN governance, 29KB)
+  DOC-C.txt (vendor PD suite baseline review, 40KB) · DOC-D.txt (CECL/ACL change review, 62KB)
+  DOC-E.txt (CRE stress-testing model review, 64KB) · DOC-F.txt (crypto TRS valuation validation, 24KB)
+  DOC-G.txt (inflation bond pricing validation, 28KB) · DOC-H.txt (crypto exchange-option/corr valuation, 27KB)
+POLICY_PDF="<local docs folder>/MRM-policy.pdf" (use `pdftotext -layout`)
+TEMPLATES: /Users/digant/Downloads/Edge Lab Model Development Documentation.docx ,
+           /Users/digant/Downloads/Edge Lab Model Validation Report.docx (python-docx)
+Existing learnings (do not redo): growth-model/validation/best_practice.md,
+  growth-model/results/validation_checklist.md, model-risk-platform/docs/MRM_GUIDANCE.md,
+  model-risk-platform/docs/MODEL_TIERING_POLICY.md
+
+## Lanes (all parallel, 2026-09-02)
+- A1 dev-doc learnings  → ~/.claude/skills/build-validate-models/references/lessons-development.md
+- A2 validation learnings → …/references/lessons-validation.md
+- B1 quant methods refs → …/references/{technique-selection,feature-engineering,evaluation-calibration,monitoring-drift}.md
+- B2 risk/reg/failures + SKILL.md skeleton → …/references/{failure-modes,regulations,documentation-templates}.md + SKILL.md
+- C  moonshot v4 plan → growth-model/IMPROVEMENT_PLAN_v4.md
+- D  platform plan → model-risk-platform/docs/PLATFORM_ENHANCEMENT_PLAN.md
+- E  summary table build → MODEL_CARD.json summary block, engine pass-through, MODELS_SCHEMA.md,
+     app.js/styles.css MRM inventory redesign, index.html ?v= bump, localhost verify
+- Main: merge A→SKILL.md, consolidate, commit repos, memory update, report. Deploy: HOLD.
+
+## Status
+- [x] A1 · [x] A2 · [x] B1 · [x] B2 · [x] C · [x] D · [ ] E · [x] merge · [ ] commit · [ ] owner review
