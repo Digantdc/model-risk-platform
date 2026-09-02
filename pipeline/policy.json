@@ -1,0 +1,139 @@
+{
+ "version": "1.0",
+ "effective": "2026-09-02",
+ "note": "Single source of the tiering matrix, cadence table, definitions and monitoring triggers. Lifted out of engine_models.py so the policy is data, not code; docs/MODEL_TIERING_POLICY.md is the prose of the same object and must be edited with it.",
+ "materiality_levels": [
+  "High",
+  "Medium",
+  "Low"
+ ],
+ "complexity_levels": [
+  "High",
+  "Medium",
+  "Low"
+ ],
+ "tier_matrix": {
+  "High|High": 1,
+  "High|Medium": 1,
+  "High|Low": 2,
+  "Medium|High": 2,
+  "Medium|Medium": 2,
+  "Medium|Low": 3,
+  "Low|High": 3,
+  "Low|Medium": 3,
+  "Low|Low": 4
+ },
+ "cadence": {
+  "1": {
+   "retrain_months": 1,
+   "revalidate_months": 6,
+   "monitor": "monthly PSI + outcome loop + challenger"
+  },
+  "2": {
+   "retrain_months": 3,
+   "revalidate_months": 12,
+   "monitor": "monthly PSI + outcome loop"
+  },
+  "3": {
+   "retrain_months": 6,
+   "revalidate_months": 24,
+   "monitor": "quarterly outcome check"
+  },
+  "4": {
+   "retrain_months": 12,
+   "revalidate_months": 36,
+   "monitor": "annual / on trigger"
+  }
+ },
+ "definitions": {
+  "materiality": "High: ≥25% of capital, automatic sizing/exits, hard-to-reverse (options/leverage), or feeds other models. Medium: 5-25% or a dedicated sleeve, human review per trade. Low: research/screening, <5%.",
+  "complexity": "High: ML ensemble/deep model, point-in-time data engineering, calibration layer, ≥30 features, regime-dependent, ≥2 upstream pipelines. Medium: <30 features, single source, no calibration; tuned rule engines. Low: deterministic screens/ratios.",
+  "tiers": {
+   "1": "Highest risk — monthly retrain, 6-month independent re-validation, monthly PSI + outcome loop + champion/challenger.",
+   "2": "Quarterly retrain, 12-month re-validation, monthly PSI + outcome loop.",
+   "3": "Semi-annual retrain, 24-month re-validation, quarterly outcome check.",
+   "4": "Annual retrain, 36-month or trigger-based re-validation, light validation scope."
+  },
+  "triggers": "PSI > 0.25 any month or > 0.10 sustained 3 months; realized top-decile hit rate below validated floor for 3 matured cohorts; a High observation opened; data/universe/label/feature change; regime gate closed > 6 months. Champion/challenger decisions forced within 60-90 days.",
+  "ratings": "FIT FOR PURPOSE · FIT FOR LIMITED USE / RELIABLE WITH CONDITIONS · NOT RELIABLE. Observations: High = changes how outputs are used; Medium = materially qualifies; Low = documentation/robustness."
+ },
+ "psi_bands": {
+  "watch": 0.1,
+  "breach": 0.25
+ },
+ "triggers": [
+  {
+   "id": "psi_breach",
+   "name": "Feature PSI above 0.25 in any month",
+   "severity": "red",
+   "view": "monitoring",
+   "source": "monitoring_v2",
+   "metric": "max PSI over cross-sectional features and the score, any month",
+   "threshold": 0.25,
+   "watch_at": 0.1,
+   "scope": "cross_sectional",
+   "rule": "PSI > 0.25 in any monitored month. Market-wide regime rows (one value per cohort) are excluded: their PSI is a degenerate point mass and is read as a level, not a drift score.",
+   "action": "Retrain on the drifted window and re-check the regime gate before the next scoring run."
+  },
+  {
+   "id": "psi_sustained",
+   "name": "PSI above 0.10 for 3 consecutive months",
+   "severity": "amber",
+   "view": "monitoring",
+   "source": "monitoring_v2",
+   "metric": "longest consecutive run of months with PSI > 0.10 for any single cross-sectional feature",
+   "threshold": 3,
+   "level": 0.1,
+   "watch_at": 2,
+   "scope": "cross_sectional",
+   "rule": "PSI > 0.10 sustained over 3 consecutive months.",
+   "action": "Schedule the retrain; investigate whether the shift is population or market regime."
+  },
+  {
+   "id": "outcome_floor",
+   "name": "Realised top-20 hit rate below the validated floor",
+   "severity": "red",
+   "view": "monitoring",
+   "source": "monitoring_v2",
+   "metric": "hit rate of matured pick cohorts against the validated floor",
+   "threshold": null,
+   "consecutive": 3,
+   "rule": "Realised top-k hit rate below the validated floor for 3 consecutive matured cohorts. The floor comes from the model's own monitoring panel (outcome.hit_rate_floor); a cohort counts only once it reaches its label horizon.",
+   "action": "Re-validate: the edge measured at development is no longer being delivered."
+  },
+  {
+   "id": "open_high_observation",
+   "name": "A High validation observation is open",
+   "severity": "amber",
+   "view": "validation",
+   "source": "validation",
+   "metric": "open High observations",
+   "threshold": 0,
+   "rule": "Any High-severity validation observation without evidence of closure. Policy forbids unconditional production use while one stands.",
+   "action": "Close the observation or record the compensating control and the owner."
+  },
+  {
+   "id": "retrain_overdue",
+   "name": "Retrain overdue for the tier",
+   "severity": "amber",
+   "view": "monitoring",
+   "source": "cadence",
+   "metric": "days past next_retrain",
+   "threshold": 0,
+   "rule": "Today is past last_retrain + the tier's retrain_months.",
+   "action": "Run the retrain pipeline and stamp cadence.last_retrain."
+  },
+  {
+   "id": "validation_overdue",
+   "name": "Independent re-validation overdue for the tier",
+   "severity": "amber",
+   "view": "validation",
+   "source": "cadence",
+   "metric": "days past next_validation",
+   "threshold": 0,
+   "rule": "Today is past last_validation + the tier's revalidate_months.",
+   "action": "Commission the re-validation; the current rating cannot be relied on past its cadence."
+  }
+ ],
+ "guidance_doc": "https://github.com/Digantdc/model-risk-platform/blob/main/docs/MRM_GUIDANCE.md"
+}

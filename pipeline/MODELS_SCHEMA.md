@@ -1,4 +1,4 @@
-# Models platform — data contract (web/data/models.json)
+# Models platform — data contract (web/data/mrm_models.json)
 
 Built by `pipeline/engine_models.py` from: `pipeline/models_registry.json` (model list → local
 repo path + GitHub URL), each model repo's `MODEL_CARD.json` (narrative + ratings + links +
@@ -7,6 +7,7 @@ with forward performance recomputed from `data/ohlcv.parquet` on every run).
 
 ```jsonc
 {
+  "schema_version": 2,                         // bumped 2026-09-02 — see "schema v2" at the end
   "as_of": "2026-09-01",                      // engine run date (drives freshness indicator)
   "policy": {                                  // tiering + cadence policy (rendered on Policy view)
     "materiality_levels": ["High","Medium","Low"],
@@ -145,3 +146,105 @@ problem/method/output text as well as id/name/category.
 
 UI contract: the Models tab renders ONLY from this file; symbol cells link into the existing
 Companies/Fundamentals views via the dashboard's existing symbol-navigation helper.
+
+---
+
+## schema v2 (2026-09-02) — card-declared panels, validator, summaries, triggers
+
+`schema_version: 2` appears at the top of the feed and on every model. Everything below is
+**additive**: every v1 key is still written with the same shape, so a UI built against v1 keeps
+working. The engine is `pipeline/engine_models.py`; the policy it evaluates is
+`pipeline/policy.json`; the card checker is `pipeline/validate_card.py`.
+
+### Feed level
+
+| key | meaning |
+|---|---|
+| `schema_version` | `2` |
+| `alerts[]` | every breached trigger across all models: `{id, severity:"red"\|"amber", model_id, model, text, view, trigger_id, since}`. Red first. Deep-link target is `#mrm/<model_id>/<view>`. |
+| `policy` | now loaded from `pipeline/policy.json` rather than a dict in the engine. Same keys as v1 plus `version`, `effective`, `psi_bands` and `triggers[]`. |
+| `summary.alerts_by_severity` | `{red, amber}` counts |
+| `summary.card_issues` / `summary.card_errors` | totals across models |
+
+### Model level
+
+| key | meaning |
+|---|---|
+| `schema_version` | `2` |
+| `card_issues[]` | `{path (JSON pointer), severity:"error"\|"warn", msg}` from `validate_card.py` plus every artifact this run failed to read. **A dead path is an issue, never a blank panel.** Render as an amber "card issues (N)" chip in the model header. |
+| `card_issue_counts` | `{error, warn}` |
+| `panels` | `{<panel_id>: {status:"ok"\|"missing"\|"error", path, as_of, error?}}` — one entry per `panels` key on the card. When `status=="ok"` the file's JSON is embedded **verbatim** at `m.<panel_id>`. |
+| `calibration` | the embedded `results/calibration_v1.json` (present iff `panels.calibration.status=="ok"`) |
+| `monitoring_v2` | the embedded `results/monitoring_v1.json`, with `triggers` and `outcome.matured_cohorts[].hit_rate` filled in by the engine |
+| `development.summary` | `{verdict, evidence[{label,value,vs,note}] (3-6), caveats[] (≤2), build{version,trained_through,data_snapshot,commit,run_date}}` |
+| `validation.summary` | `{rating, verdict, may_use[], must_not[], top_findings[{id,severity,title}] (≤3), open_high, oldest_open_days, open_conditions[], date, validator}` |
+| `verdict_strip` | one line ≤160 chars for the header of all six sub-views: `"{rating} · {n} open High (oldest {d}d) · {perf₀} · retrain due {date}"` |
+| `triggers[]` | evaluated policy triggers (mirror of `monitoring_v2.triggers` so a model with no monitoring panel still reports): `{id,name,metric,value,threshold,rule,severity,view,action,state,since,note}`, `state ∈ ok\|watch\|breach\|not_measurable` |
+| `trigger_state` | worst state across triggers |
+| `alerts[]` | this model's breached triggers, same shape as the feed-level list |
+
+`state: "not_measurable"` is load-bearing: a trigger that cannot be computed yet says so, with
+the reason in `note` and (where known) `measurable_from`. It is never silently `ok`.
+
+### What the card now declares (and the engine no longer hardcodes)
+
+```jsonc
+"panels":   {"calibration": "results/calibration_v1.json",
+             "monitoring_v2": "results/monitoring_v1.json"},   // {id: path}; embedded verbatim at m[id]
+"derived":  {"versions":    [{"v":"v3","file":"…json","only_if_empty":true,
+                              "map":{"gate_auc":"gate_eval.auc", …}}],   // dotted key paths
+             "performance": [{"key":"v3_gate","file":"…json","map":{…}}]},
+"monitoring_regime": {"file":"results/shortlists_v3.json","key":"regime"},
+"outputs":  {"full_columns":[{"key","label","fmt"}],            // was FULL_COLS in the engine
+             "stamp":{"files":["results/shortlists_v3.json", …],"key":"score_date"}}
+```
+
+**A second model that ships only a `MODEL_CARD.json` with a `panels` map renders every panel it
+declares with no engine edit.** That is the acceptance test for item 3, and it is exercised by the
+scratch-registry run described below.
+
+### Fallback table — what happens when a card omits a key
+
+| card key | present | absent |
+|---|---|---|
+| `development.summary` | used as-is; engine still fills `build` | composed: `verdict` = first sentence of `development.use` (else `purpose`); `evidence` = `summary.perf` then `development.performance.headline`, each split on `" vs "` into `value` / `vs`; `caveats` = first 2 of `development.limitations` |
+| `development.summary.build` | used | `{version, trained_through (last version's `metrics.fit_cutoff`, else `cadence.last_retrain`), data_snapshot (`outputs.as_of`), commit (`git rev-parse --short HEAD` of the model repo), run_date}` |
+| `validation.summary` | used as-is | composed: `verdict` = first sentence of `validation.reliance`; `may_use` / `must_not` = the reliance sentence split on `CAN rely on …` / `CANNOT rely on …`; `top_findings` = up to 3 open observations, High first |
+| `validation.summary.open_high` / `oldest_open_days` | — | always engine-computed from the parsed observations (`raised`, else the validation date) |
+| `panels` | each path loaded and embedded | no panel keys; the panel triggers report `not_measurable` |
+| `derived` | applied | nothing derived; `versions[].metrics` and `development.performance` stay as authored |
+| `outputs.full_columns` | used | falls back to `outputs.columns` |
+| `outputs.stamp` | first file carrying the key wins | `outputs.as_of` is `null` and no snapshot is persisted |
+| `outputs.source` | table built | model renders with no outputs table (not an error) |
+| `materiality`/`complexity` rating unknown | tier from the matrix | tier 3, **and** a `card_issues` error — never a silent default |
+
+### Triggers (`pipeline/policy.json` → `policy.triggers[]`)
+
+| id | severity | fires when |
+|---|---|---|
+| `psi_breach` | red | any cross-sectional feature-month PSI > 0.25 |
+| `psi_sustained` | amber | some cross-sectional feature has PSI > 0.10 for ≥3 consecutive months |
+| `outcome_floor` | red | realised top-k hit rate below `monitoring_v2.outcome.hit_rate_floor` for 3 consecutive matured cohorts |
+| `open_high_observation` | amber | `validation.open_high > 0` |
+| `retrain_overdue` | amber | today past `cadence.next_retrain` |
+| `validation_overdue` | amber | today past `cadence.next_validation` |
+
+Market-wide rows in the PSI strip (`features[].kind == "market"` — `ew_r12m`, `vix`, `breadth_200`)
+carry one value per cohort, so their PSI is a degenerate point mass. They stay in the heat-strip
+(the regime is this model's largest known risk) but the PSI triggers scope to
+`kind == "cross_sectional"`; each market row carries `pctile_vs_baseline` and a `note` saying so.
+
+### Commands
+
+```bash
+python3 pipeline/validate_card.py <MODEL_CARD.json>      # exit 1 on any error, prints severity/pointer/message
+python3 pipeline/engine_models.py                        # write web/data/mrm_models.json
+python3 pipeline/engine_models.py --test-breach /tmp/breach_feed.json
+        # injects a synthetic PSI 0.30 cell in memory, writes the feed to that scratch path only,
+        # and must produce a red alert with trigger_id "psi_breach" for M-001
+python3 pipeline/engine_models.py --registry /tmp/reg.json --out /tmp/feed.json
+        # dry-run a new or deliberately broken card without touching the live feed or model_outputs.json
+```
+
+`--out` (and therefore `--test-breach`) sets scratch mode: `data/model_outputs.json` is read but
+never rewritten.

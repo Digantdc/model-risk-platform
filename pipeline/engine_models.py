@@ -5,43 +5,64 @@ Reads pipeline/models_registry.json → each model repo's MODEL_CARD.json (singl
 truth) + result artifacts the card points to; maintains data/model_outputs.json (IBD-style
 output snapshots, one per scoring date) and recomputes forward performance of every snapshot
 from data/ohlcv.parquet + benchmarks.parquet on each run. Contract: pipeline/MODELS_SCHEMA.md.
+
+Schema v2 (2026-09-02). Three things changed and they all point the same way — a model should
+be describable entirely by its card:
+  * policy is data (pipeline/policy.json), including the monitoring triggers this engine evaluates;
+  * every artifact the engine reads is card-declared. `panels` is a plain {id: path} map: the
+    engine loads each declared file and embeds it verbatim at m[id], so a second model that
+    ships only a MODEL_CARD.json renders its panels with no engine edit. The old hardcoded
+    eval_v3 / shortlists_v3 / FULL_COLS special cases now come from the card (`derived`,
+    `outputs.stamp`, `monitoring_regime`, `outputs.full_columns`);
+  * failures are loud. Every load goes through validate_card + a recorded issue, so a dead path
+    is a `card_issues` row, never a silent blank panel.
+
+Usage:
+    python3 pipeline/engine_models.py                      # write the real feed
+    python3 pipeline/engine_models.py --test-breach /tmp/x.json
+        inject a synthetic PSI 0.30 cell (in memory only) and write the feed to that scratch
+        path — proves the trigger→alert path end to end without touching the live feed.
+    python3 pipeline/engine_models.py --registry R.json --out OUT.json
+        run against a scratch registry/output, e.g. to dry-run a new or broken card.
 """
 import json, os, re, sys
 from datetime import date, datetime
 import numpy as np
 import pandas as pd
 
+SCHEMA_VERSION = 2
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from validate_card import validate_card      # noqa: E402  (needs HERE on the path first)
 # the dashboard this platform feeds (engine lives in the model-risk-platform repo)
 DASH = os.environ.get("DASHBOARD_ROOT", "/Users/digant/Trading View/sp500-dashboard")
 DATA = os.path.join(DASH, "data"); WEB = os.path.join(DASH, "web", "data")
-REG = json.load(open(os.path.join(HERE, "models_registry.json")))
+ARGS = sys.argv[1:]
+def _arg(flag, default=None):
+    return ARGS[ARGS.index(flag) + 1] if flag in ARGS and ARGS.index(flag) + 1 < len(ARGS) else default
+REG = json.load(open(_arg("--registry", os.path.join(HERE, "models_registry.json"))))
+TEST_BREACH = "--test-breach" in ARGS or os.environ.get("MRM_TEST_BREACH") == "1"
+OUT_PATH = _arg("--out") or _arg("--test-breach")
+SCRATCH = bool(OUT_PATH)            # a run with an explicit --out never rewrites persisted state
 TODAY = pd.Timestamp(date.today())
 
-POLICY = {
-    "materiality_levels": ["High", "Medium", "Low"], "complexity_levels": ["High", "Medium", "Low"],
-    "tier_matrix": {"High|High": 1, "High|Medium": 1, "High|Low": 2, "Medium|High": 2, "Medium|Medium": 2,
-                    "Medium|Low": 3, "Low|High": 3, "Low|Medium": 3, "Low|Low": 4},
-    "cadence": {"1": {"retrain_months": 1, "revalidate_months": 6, "monitor": "monthly PSI + outcome loop + challenger"},
-                "2": {"retrain_months": 3, "revalidate_months": 12, "monitor": "monthly PSI + outcome loop"},
-                "3": {"retrain_months": 6, "revalidate_months": 24, "monitor": "quarterly outcome check"},
-                "4": {"retrain_months": 12, "revalidate_months": 36, "monitor": "annual / on trigger"}},
-    "definitions": {
-        "materiality": "High: ≥25% of capital, automatic sizing/exits, hard-to-reverse (options/leverage), or feeds other models. Medium: 5-25% or a dedicated sleeve, human review per trade. Low: research/screening, <5%.",
-        "complexity": "High: ML ensemble/deep model, point-in-time data engineering, calibration layer, ≥30 features, regime-dependent, ≥2 upstream pipelines. Medium: <30 features, single source, no calibration; tuned rule engines. Low: deterministic screens/ratios.",
-        "tiers": {"1": "Highest risk — monthly retrain, 6-month independent re-validation, monthly PSI + outcome loop + champion/challenger.",
-                  "2": "Quarterly retrain, 12-month re-validation, monthly PSI + outcome loop.",
-                  "3": "Semi-annual retrain, 24-month re-validation, quarterly outcome check.",
-                  "4": "Annual retrain, 36-month or trigger-based re-validation, light validation scope."},
-        "triggers": "PSI > 0.25 any month or > 0.10 sustained 3 months; realized top-decile hit rate below validated floor for 3 matured cohorts; a High observation opened; data/universe/label/feature change; regime gate closed > 6 months. Champion/challenger decisions forced within 60-90 days.",
-        "ratings": "FIT FOR PURPOSE · FIT FOR LIMITED USE / RELIABLE WITH CONDITIONS · NOT RELIABLE. Observations: High = changes how outputs are used; Medium = materially qualifies; Low = documentation/robustness."},
-    "source_doc": REG.get("policy_doc", ""),
-    "guidance_doc": "https://github.com/Digantdc/model-risk-platform/blob/main/docs/MRM_GUIDANCE.md",
-}
+# policy as data (item 24): the tier matrix, cadence table, definitions and triggers live in
+# pipeline/policy.json so the engine and docs/MODEL_TIERING_POLICY.md cannot drift apart.
+POLICY = json.load(open(os.path.join(HERE, "policy.json")))
+POLICY["source_doc"] = REG.get("policy_doc", POLICY.get("source_doc", ""))
+TRIGGERS = POLICY.get("triggers", [])
+BANDS = POLICY.get("psi_bands", {"watch": 0.10, "breach": 0.25})
 
-def load_json(path):
-    try: return json.load(open(path))
-    except Exception: return None
+def load_json(path, issues=None, ptr=None, kind="artifact"):
+    """Load a JSON artifact. When `issues` is passed a failure is recorded against the card's
+    JSON pointer instead of being swallowed — the whole point of schema v2."""
+    try:
+        return json.load(open(path))
+    except Exception as e:
+        if issues is not None and ptr:
+            issues.append({"path": ptr, "severity": "error",
+                           "msg": f"{kind} could not be read ({type(e).__name__}: {e})"})
+        return None
 
 def walk(obj, key):
     for k in key.split("."):
@@ -119,6 +140,249 @@ def build_summary(card, outputs):
     s["as_of_picks"] = (outputs or {}).get("as_of")
     return s
 
+# ---------------- verdict-first summaries (schema v2, items 1 + 2) ----------------
+"""Development and Validation each get one block that answers the question the screen exists
+to answer — "does this work" and "what may I use it for". The card may author them; when it
+does not, the engine composes them from text the card already carries. Nothing here invents a
+claim: every fallback is a slice of the card's own narrative, and a card with neither a summary
+nor the narrative renders an empty block rather than a wrong one."""
+
+def _split_vs(value):
+    """'17.9% vs 4.9% base' → ('17.9%', '4.9% base'). A metric without its comparison is not
+    evidence, so the pair is kept structurally rather than as one string."""
+    s = " ".join(str(value or "").split())
+    if " vs " in s:
+        a, b = s.split(" vs ", 1)
+        return a.strip(), b.strip()
+    return s, None
+
+def _git_commit(root):
+    try:
+        import subprocess
+        return subprocess.run(["git", "-C", root, "rev-parse", "--short", "HEAD"],
+                              capture_output=True, text=True, timeout=5).stdout.strip() or None
+    except Exception:
+        return None
+
+def build_dev_summary(card, m, root):
+    dev = m.get("development") or {}
+    s = dict(dev.get("summary") or {})
+    if not s.get("verdict"):
+        s["verdict"] = _sentence(dev.get("use")) or _sentence(dev.get("purpose"))
+    if not s.get("evidence"):
+        ev, seen = [], set()
+        pairs = list((m.get("summary") or {}).get("perf") or [])
+        pairs += [list(p)[:2] for p in ((dev.get("performance") or {}).get("headline") or [])]
+        for p in pairs:
+            if not isinstance(p, (list, tuple)) or len(p) < 2 or p[0] in seen: continue
+            v, vs = _split_vs(p[1]); seen.add(p[0])
+            ev.append({"label": p[0], "value": v, "vs": vs})
+            if len(ev) == 6: break
+        s["evidence"] = ev
+    if not s.get("caveats"):
+        s["caveats"] = [_sentence(x) for x in (dev.get("limitations") or [])[:2] if x]
+    b = dict(s.get("build") or {})
+    vers = m.get("versions") or []
+    last = next((v for v in reversed(vers) if isinstance(v, dict)), {})
+    b.setdefault("version", m.get("version"))
+    b.setdefault("trained_through", (last.get("metrics") or {}).get("fit_cutoff")
+                 or (card.get("cadence") or {}).get("last_retrain"))
+    b.setdefault("data_snapshot", (m.get("outputs") or {}).get("as_of"))
+    if not b.get("commit"): b["commit"] = _git_commit(root)
+    b["run_date"] = TODAY.date().isoformat()
+    s["build"] = b
+    return s
+
+def _split_reliance(text):
+    """The validation's one-line reliance sentence is written 'CAN rely on … CANNOT rely on …';
+    split it into the two lists the use decision actually needs."""
+    s = " ".join(str(text or "").split())
+    can = re.search(r"\bCAN rely on\b(.*?)(?=\bCANNOT\b|$)", s, re.I)
+    cannot = re.search(r"\bCANNOT rely on\b(.*)$", s, re.I)
+    may = [can.group(1).strip().rstrip(".").strip()] if can and can.group(1).strip() else []
+    must = []
+    if cannot:
+        for p in re.split(r",\s*(?:or\s+)?|;\s*", cannot.group(1).strip().rstrip(".")):
+            if p.strip(): must.append(p.strip())
+    return may, must
+
+def build_val_summary(card, m):
+    val = m.get("validation") or {}
+    s = dict(val.get("summary") or {})
+    s.setdefault("rating", val.get("rating"))
+    s.setdefault("date", val.get("date"))
+    s.setdefault("validator", _sentence(val.get("validator")))
+    if not s.get("verdict"): s["verdict"] = _sentence(val.get("reliance"))
+    if not s.get("may_use") or not s.get("must_not"):
+        may, must = _split_reliance(val.get("reliance"))
+        if not s.get("may_use"): s["may_use"] = may
+        if not s.get("must_not"): s["must_not"] = must
+    obs = val.get("observations") or []
+    if not s.get("top_findings"):
+        rank = {"High": 0, "Medium": 1, "Low": 2}
+        top = sorted([o for o in obs if o.get("status") != "closed"],
+                     key=lambda o: rank.get(o.get("severity"), 3))[:3]
+        s["top_findings"] = [{"id": o.get("id"), "severity": o.get("severity"), "title": o.get("title")}
+                             for o in top]
+    s["open_high"] = int(val.get("open_high") or 0)
+    ages = [int((TODAY - pd.Timestamp(o.get("raised") or val.get("date"))).days)
+            for o in obs if o.get("severity") == "High" and o.get("status") != "closed"
+            and (o.get("raised") or val.get("date"))]
+    s["oldest_open_days"] = max(ages) if ages else None
+    s["open_conditions"] = [c.get("id") for c in (val.get("conditions") or [])
+                            if isinstance(c, dict) and "done" not in str(c.get("status", "")).lower()
+                            and "closed" not in str(c.get("status", "")).lower()]
+    return s
+
+def make_verdict_strip(m):
+    """One line, ≤160 chars, that the UI can print above every sub-view."""
+    vs = (m.get("validation") or {}).get("summary") or {}
+    bits = [vs.get("rating") or (m.get("validation") or {}).get("rating") or "unrated"]
+    oh, od = vs.get("open_high") or 0, vs.get("oldest_open_days")
+    bits.append(f"{oh} open High" + (f" (oldest {od}d)" if oh and od is not None else ""))
+    perf = (m.get("summary") or {}).get("perf") or []
+    if perf and isinstance(perf[0], (list, tuple)) and len(perf[0]) >= 2:
+        bits.append(f"{perf[0][0]} {perf[0][1]}")
+    nr = (m.get("cadence") or {}).get("next_retrain")
+    if nr: bits.append(f"retrain due {nr}")
+    s = " · ".join(str(b) for b in bits if b)
+    return s if len(s) <= 160 else s[:159] + "…"
+
+# ---------------- trigger engine (items 6 + 7) ----------------
+"""Every trigger in pipeline/policy.json is evaluated on every run. A trigger that cannot be
+computed yet is `not_measurable` with the reason and the date it becomes measurable — never
+omitted, and never reported as `ok`, because an unevaluated trigger silently reads as a pass."""
+
+def _psi_cells(panel, scope="cross_sectional"):
+    months = panel.get("months") or []
+    def month(i): return months[i] if i < len(months) else str(i)
+    cells = []
+    for f in panel.get("features") or []:
+        if scope and f.get("kind", "cross_sectional") != scope: continue
+        for i, v in enumerate(f.get("psi") or []):
+            if v is not None: cells.append((f.get("name"), month(i), float(v)))
+    for i, v in enumerate(panel.get("score_psi") or []):
+        if v is not None: cells.append(("score", month(i), float(v)))
+    return cells
+
+def _longest_run(panel, level, scope="cross_sectional"):
+    months = panel.get("months") or []
+    seqs = [(f.get("name"), f.get("psi") or []) for f in (panel.get("features") or [])
+            if not scope or f.get("kind", "cross_sectional") == scope]
+    seqs.append(("score", panel.get("score_psi") or []))
+    best = (0, None, None)
+    for name, seq in seqs:
+        run, start = 0, None
+        for i, v in enumerate(seq):
+            if v is not None and float(v) > level:
+                if run == 0: start = months[i] if i < len(months) else str(i)
+                run += 1
+                if run > best[0]: best = (run, name, start)
+            else:
+                run, start = 0, None
+    return best
+
+def eval_triggers(m, panel, panel_status=None):
+    """`panel_status` is the card's panels.monitoring_v2.status, so an undeclared panel and a
+    declared-but-broken one give different reasons rather than the same shrug."""
+    missing = ("no monitoring panel declared on the card (panels.monitoring_v2)" if not panel_status
+               else f"monitoring panel declared but not loaded (status: {panel_status}) — see card_issues")
+    rows = []
+    for t in TRIGGERS:
+        r = {"id": t["id"], "name": t.get("name"), "metric": t.get("metric"),
+             "threshold": t.get("threshold"), "rule": t.get("rule"), "severity": t.get("severity", "amber"),
+             "view": t.get("view", "monitoring"), "action": t.get("action"),
+             "value": None, "state": "not_measurable", "since": None, "note": None}
+        tid = t["id"]
+        if tid in ("psi_breach", "psi_sustained"):
+            if not panel:
+                r["note"] = missing
+            elif tid == "psi_breach":
+                cells = _psi_cells(panel, t.get("scope"))
+                if not cells:
+                    r["note"] = "monitoring panel carries no PSI cells yet"
+                else:
+                    name, mon, v = max(cells, key=lambda c: c[2])
+                    r["value"], r["since"] = round(v, 4), mon
+                    r["state"] = ("breach" if v > t["threshold"] else
+                                  "watch" if v > t.get("watch_at", BANDS["watch"]) else "ok")
+                    r["note"] = f"worst of {len(cells)} feature-months: {name} @ {mon} (PSI {v:.3f})"
+            else:
+                run, name, since = _longest_run(panel, t.get("level", BANDS["watch"]), t.get("scope"))
+                r["value"], r["since"] = run, since
+                r["state"] = ("breach" if run >= t["threshold"]
+                              else "watch" if run >= t.get("watch_at", 2) else "ok")
+                r["note"] = (f"longest run: {name}, {run} consecutive month(s) above PSI {t.get('level', BANDS['watch'])}"
+                             if name else f"no month above PSI {t.get('level', BANDS['watch'])}")
+        elif tid == "outcome_floor":
+            oc = (panel or {}).get("outcome") or {}
+            floor = oc.get("hit_rate_floor"); r["threshold"] = floor
+            need = int(t.get("consecutive", 3))
+            mat = [c for c in (oc.get("matured_cohorts") or [])
+                   if c.get("matured") and c.get("hit_rate") is not None]
+            if not panel:
+                r["note"] = missing
+            elif len(mat) < need:
+                nxt = oc.get("next_measurable")
+                r["measurable_from"] = nxt
+                r["note"] = (f"{len(mat)} of {need} matured pick cohorts available"
+                             + (f"; first cohort matures {nxt}" if nxt else "; no pick vintages persisted yet"))
+            else:
+                last = mat[-need:]
+                below = [c for c in last if c["hit_rate"] < floor]
+                r["value"] = round(float(np.mean([c["hit_rate"] for c in last])), 4)
+                r["since"] = last[0].get("vintage")
+                r["state"] = "breach" if len(below) == need else "watch" if below else "ok"
+                r["note"] = f"{len(below)} of the last {need} matured cohorts below the {floor:.1%} floor"
+        elif tid == "open_high_observation":
+            val = m.get("validation") or {}
+            oh = val.get("open_high")
+            if oh is None:
+                r["note"] = "no observations parsed — the card declares no validation_synthesis artifact"
+            else:
+                r["value"] = int(oh); r["since"] = val.get("date")
+                r["state"] = "breach" if int(oh) > int(t.get("threshold") or 0) else "ok"
+                r["note"] = (f"{oh} High observation(s) open since the {r['since']} validation" if oh
+                             else "no High observation open")
+        elif tid in ("retrain_overdue", "validation_overdue"):
+            cad = m.get("cadence") or {}
+            due = cad.get("next_retrain" if tid == "retrain_overdue" else "next_validation")
+            if not due:
+                r["note"] = "cadence date missing on the card (cadence.last_retrain / last_validation)"
+            else:
+                days = int((TODAY - pd.Timestamp(due)).days)
+                r["value"], r["since"] = days, due
+                r["state"] = "breach" if days > 0 else "watch" if days > -30 else "ok"
+                r["note"] = f"{days}d overdue" if days > 0 else f"due in {-days}d ({due})"
+        rows.append(r)
+    return rows
+
+def alerts_for(m, triggers):
+    out = []
+    for t in triggers:
+        if t.get("state") != "breach": continue
+        out.append({"id": f"{m['id']}:{t['id']}", "severity": t.get("severity", "amber"),
+                    "model_id": m["id"], "model": m.get("name"), "trigger_id": t["id"],
+                    "view": t.get("view", "monitoring"), "since": t.get("since"),
+                    "text": f"{m.get('name')}: {t.get('name')} — {t.get('note') or t.get('value')}"})
+    return out
+
+def fill_outcome(panel, m):
+    """The monitoring panel states the floor and lists the vintages; only the engine holds the
+    price panel, so it is the engine that says whether a matured cohort cleared the floor."""
+    oc = (panel or {}).get("outcome")
+    if not isinstance(oc, dict): return
+    floor = oc.get("hit_rate_floor")
+    hist = {h["date"]: h for h in (m.get("outputs_history") or [])}
+    for c in oc.get("matured_cohorts") or []:
+        if not c.get("matured"): continue
+        h = hist.get(c.get("vintage"))
+        fwd = (h or {}).get("forward_basket") or (h or {}).get("forward") or {}
+        if fwd.get("hit150") is None: continue
+        c["hit_rate"] = fwd["hit150"]; c["n"] = fwd.get("n")
+        c["pass"] = None if floor is None else bool(fwd["hit150"] >= floor)
+        c["basis"] = "point-to-latest-close hit rate of the persisted basket"
+
 # ---------------- price panel (loaded once, lazily) ----------------
 _px = {}
 def prices():
@@ -158,13 +422,6 @@ def forward_perf(picks, start):
             "worst": [[s, round(float(v), 3)] for s, v in r.nsmallest(3).items()]}
 
 # ---------------- IBD-style per-pick tracking ----------------
-FULL_COLS = [("symbol", "Symbol", None), ("name", "Name", None), ("sector", "Sector", None),
-             ("rank", "#", None), ("score", "Score 12m", "0.000"), ("p150", "p(+150%)", "pct"),
-             ("rank6", "# 6m", None), ("s50_6m_raw", "Score 6m", "0.000"), ("p50_6m", "p(+50%/6m)", "pct"),
-             ("screen", "Screen", None), ("liq_ok", "≥$10M/d", None), ("dvol_m", "$Vol/d $M", "0.0"),
-             ("mcap_b", "Mcap $B", "0.0"), ("r_12m", "12m ret", "pct"), ("px_ath", "vs ATH", "pct"),
-             ("rvol_12m", "Vol 12m", "pct"), ("rev_g", "Rev g%", "0"), ("op_margin", "Op m%", "0")]
-
 def bucket_now(r):
     return (">=+150%" if r >= 1.5 else "+100..150%" if r >= 1.0 else "+50..100%" if r >= 0.5 else
             "0..+50%" if r >= 0 else "-25..0%" if r >= -0.25 else "<-25%")
@@ -208,6 +465,7 @@ def track_picks(picks, start):
 
 # ---------------- outputs ----------------
 def build_outputs(root, cfg):
+    if not (cfg or {}).get("source"): return None, []      # a model need not publish an output table
     src = os.path.join(root, cfg["source"]); rank_col = cfg["ranking_column"]
     if not os.path.exists(src):
         src = os.path.join(root, cfg.get("fallback", "")); rank_col = cfg.get("fallback_ranking_column", rank_col)
@@ -236,16 +494,22 @@ def build_outputs(root, cfg):
         return [{k: clean(r.get(k)) for k in cols} for _, r in frame.iterrows()]
     if "rank6" not in df.columns and "s50_6m_raw" in df.columns:
         df["rank6"] = df.s50_6m_raw.rank(ascending=False, method="first").astype(int)
-    full_keys = [k for k, _, _ in FULL_COLS if k in df.columns]
-    full_cols = [{"key": k, "label": l, "fmt": f} for k, l, f in FULL_COLS if k in df.columns]
+    # column set for the full scored universe: card-declared (outputs.full_columns), falling back
+    # to the recommendation columns so a model that declares none still renders a table
+    declared = cfg.get("full_columns") or cfg.get("columns")
+    full_cols = [c for c in declared if c.get("key") in df.columns]
     recs = (df[df.screen] if df.screen.any() else df.head(cfg.get("top_n", 40))).copy()
     # core basket = the validated basket size (precision@K was measured at K=20): first K screened by score
     K = int(cfg.get("basket_k", 20))
     recs["basket"] = False
     recs.iloc[:K, recs.columns.get_loc("basket")] = True
+    # snapshot date: card-declared stamp files, first one that carries the key
     stamp = None
-    m = load_json(os.path.join(root, "results", "shortlists_v3.json")) or load_json(os.path.join(root, "results", "scores_meta_v2.json"))
-    if m: stamp = m.get("score_date")
+    st = cfg.get("stamp") or {}
+    for f in (st.get("files") or []):
+        d = load_json(os.path.join(root, f))
+        if d and d.get(st.get("key", "score_date")):
+            stamp = d[st.get("key", "score_date")]; break
     picks = [{"symbol": r.symbol, "rank": int(r["rank"]), "score": clean(r.score), "thesis": r.thesis,
               "basket": bool(r.basket), "name": r.get("name"), "sector": r.get("sector"),
               "dvol_m": clean(r.get("dvol_m")), "mcap_b": clean(r.get("mcap_b"))}
@@ -266,8 +530,16 @@ def build_model(entry):
     m = {k: card.get(k) for k in ("id", "name", "slug", "category", "asset_class", "status", "owner",
                                     "created", "version", "versions", "materiality", "complexity",
                                     "links", "data_sources", "development", "validation")}
+    m["schema_version"] = SCHEMA_VERSION
+    # card_issues: the validator's findings plus every artifact this run failed to read. The UI
+    # shows them as an amber chip — a dead path is never a silently blank panel.
+    issues = validate_card(card, root, POLICY)
+    m["card_issues"] = issues
+    m["development"] = dict(m.get("development") or {})
+    m["validation"] = dict(m.get("validation") or {})
+    m["versions"] = list(m.get("versions") or [])
     m["links"] = dict(m.get("links") or {}); m["links"].setdefault("github", entry.get("github"))
-    key = f"{card['materiality']['rating']}|{card['complexity']['rating']}"
+    key = f"{(card.get('materiality') or {}).get('rating')}|{(card.get('complexity') or {}).get('rating')}"
     tier = POLICY["tier_matrix"].get(key, 3); cad = POLICY["cadence"][str(tier)]
     lr = card.get("cadence", {}).get("last_retrain"); lv = card.get("cadence", {}).get("last_validation")
     nr = add_months(lr, cad["retrain_months"]) if lr else None
@@ -279,7 +551,8 @@ def build_model(entry):
                     "overdue_retrain": bool(nr and pd.Timestamp(nr) < TODAY),
                     "overdue_validation": bool(nv and pd.Timestamp(nv) < TODAY)}
     # features from SHAP artifact
-    shap = load_json(os.path.join(root, card.get("artifacts", {}).get("shap", "")))
+    shap = (load_json(os.path.join(root, card["artifacts"]["shap"]), issues, "/artifacts/shap")
+            if (card.get("artifacts") or {}).get("shap") else None)
     if shap:
         m["development"]["features"] = {
             "n": sum(g.get("n_features", 0) for g in shap.get("grouped_importance", {}).values()),
@@ -289,7 +562,9 @@ def build_model(entry):
                      "direction": "+" if r["direction_spearman"] > 0.15 else "−" if r["direction_spearman"] < -0.15 else "~"}
                     for r in shap.get("top20_shap", [])]}
     # observations from validation synthesis table
-    syn = load_json(os.path.join(root, card.get("artifacts", {}).get("validation_synthesis", "")))
+    syn = (load_json(os.path.join(root, card["artifacts"]["validation_synthesis"]), issues,
+                     "/artifacts/validation_synthesis")
+           if (card.get("artifacts") or {}).get("validation_synthesis") else None)
     obs = []
     if syn:
         for s in syn.get("sections", []):
@@ -304,37 +579,61 @@ def build_model(entry):
     if obs:
         m["validation"]["counts"] = {k: sum(o["severity"] == k for o in obs) for k in ("High", "Medium", "Low")}
         m["validation"]["open_high"] = sum(o["severity"] == "High" and o["status"] == "open" for o in obs)
-    # version metrics from v3 eval if present
-    ev3 = load_json(os.path.join(root, card.get("artifacts", {}).get("eval_v3", "")))
-    if ev3:
+    # `derived`: card-declared pulls out of result artifacts into the version list and the
+    # performance block — replaces the old hardcoded eval_v3 / eval_v3_6m branches, so a second
+    # model wires its own gate metrics without an engine edit. Values are dotted key paths.
+    der = card.get("derived") or {}
+    _cache = {}
+    def _art(rel, ptr):
+        if rel not in _cache:
+            _cache[rel] = load_json(os.path.join(root, rel), issues, ptr, kind="derived artifact")
+        return _cache[rel]
+    for i, d in enumerate(der.get("versions") or []):
+        src = _art(d.get("file", ""), f"/derived/versions/{i}/file")
+        if not src: continue
         for v in m["versions"]:
-            if v["v"] == "v3" and not v.get("metrics"):
-                ge = ev3["gate_eval"]
-                v["metrics"] = {"gate_auc": ge["auc"], "gate_ks": ge["ks"], "prec20": ge["precision_at20"],
-                                "dec10_lift": ge["deciles"]["10"]["lift"], "gate_window": ev3["gate_window"],
-                                "gates": ev3["gates"]["verdict"], "fit_cutoff": ev3["fit_cutoff"]}
-        m["development"]["performance"]["v3_gate"] = {"window": ev3["gate_window"], "auc": ev3["gate_eval"]["auc"],
-            "precision_at20": ev3["gate_eval"]["precision_at20"], "base_rate": ev3["gate_eval"]["base_rate"],
-            "verdict": ev3["gates"]["verdict"], "fit_cutoff": ev3["fit_cutoff"], "train_rows": ev3["final_train_rows"],
-            "calibration_plateau_share": ev3.get("today_scores_above_oof_max_share")}
-    ev6 = load_json(os.path.join(root, card.get("artifacts", {}).get("eval_v3_6m", "")))
-    if ev6:
-        m["development"]["performance"]["v3_6m_gate"] = {"window": ev6["gate_window"], "auc": ev6["gate_eval"]["auc"],
-            "precision_at20": ev6["gate_eval"]["precision_at20"], "base_rate": ev6["gate_eval"]["base_rate"],
-            "verdict": ev6["gates"]["verdict"], "fit_cutoff": ev6["fit_cutoff"]}
+            if v.get("v") != d.get("v"): continue
+            if d.get("only_if_empty") and v.get("metrics"): continue
+            v["metrics"] = {k: walk(src, p) for k, p in (d.get("map") or {}).items()}
+    for i, d in enumerate(der.get("performance") or []):
+        src = _art(d.get("file", ""), f"/derived/performance/{i}/file")
+        if not src or not d.get("key"): continue
+        m["development"].setdefault("performance", {})
+        m["development"]["performance"][d["key"]] = {k: walk(src, p) for k, p in (d.get("map") or {}).items()}
     # monitoring series
     series = []
-    for sdef in card.get("monitoring_series", []):
-        d = load_json(os.path.join(root, sdef["file"]))
+    for i, sdef in enumerate(card.get("monitoring_series", [])):
+        d = load_json(os.path.join(root, sdef.get("file", "")), issues,
+                      f"/monitoring_series/{i}/file", kind="monitoring series")
         pts = walk(d, sdef["key"]) if d else None
         if isinstance(pts, dict):
             pts = dict(sdef.get("extra", {}), **pts)
             series.append({"name": sdef["name"], "points": [[k, v] for k, v in sorted(pts.items())]})
-    sl = load_json(os.path.join(root, card.get("artifacts", {}).get("shortlists_v3", "")))
+    reg = card.get("monitoring_regime") or {}
+    sl = (load_json(os.path.join(root, reg["file"]), issues, "/monitoring_regime/file")
+          if reg.get("file") else None)
     m["monitoring"] = {"series": series, "psi_alerts": card.get("psi_alerts", []),
-                       "regime": (sl or {}).get("regime")}
+                       "regime": walk(sl, reg.get("key", "regime")) if sl else None}
+    # card-declared panels: {id: path}. The engine loads each and embeds it verbatim at m[id];
+    # `panels[id].status` tells the UI whether to render, grey out or show the load error. This
+    # is the whole generic path — a second model needs a card and nothing else.
+    m["panels"] = {}
+    for pid, rel in (card.get("panels") or {}).items():
+        p = {"status": "missing", "path": rel, "as_of": None}
+        full = os.path.join(root, rel) if not os.path.isabs(rel) else rel
+        if not rel or not os.path.exists(full):
+            p["error"] = f"path does not exist: {rel}"
+        else:
+            payload = load_json(full, issues, f"/panels/{pid}", kind="panel")
+            if payload is None:
+                p["status"] = "error"; p["error"] = f"could not be parsed: {rel}"
+            else:
+                m[pid] = payload
+                p["status"] = "ok"
+                p["as_of"] = payload.get("as_of") if isinstance(payload, dict) else None
+        m["panels"][pid] = p
     # outputs + history with forward performance
-    out, picks = build_outputs(root, card["outputs"])
+    out, picks = build_outputs(root, card.get("outputs") or {})
     m["outputs"] = out
     m["summary"] = build_summary(card, out)      # inventory row (schema v2) — card first, derived second
     hist_path = os.path.join(DATA, "model_outputs.json")
@@ -367,29 +666,74 @@ def build_model(entry):
         excursions(rows, h["forward"])
         excursions([r for r in rows if r.get("basket")], h.get("forward_basket"))
         h["basket_picks"] = bsyms
-    json.dump(hist, open(hist_path, "w"), indent=0)
+    if not SCRATCH:                     # a scratch/dry run never touches the persisted history
+        json.dump(hist, open(hist_path, "w"), indent=0)
     m["outputs_history"] = sorted([{k: v for k, v in h.items() if k != "picks"} | {"picks": [p["symbol"] if isinstance(p, dict) else p for p in h["picks"]]} for h in hm],
                                   key=lambda h: h["date"], reverse=True)
     m["tracking"] = sorted(tracking, key=lambda r: (r["vintage"], -r["ret_now"]), reverse=True)
+    # verdict-first blocks, then the triggers that read them
+    m["development"]["summary"] = build_dev_summary(card, m, root)
+    m["validation"]["summary"] = build_val_summary(card, m)
+    m["verdict_strip"] = make_verdict_strip(m)
+    panel = m.get("monitoring_v2") if m.get("panels", {}).get("monitoring_v2", {}).get("status") == "ok" else None
+    fill_outcome(panel, m)
+    if TEST_BREACH: inject_breach(panel, m)
+    trig = eval_triggers(m, panel, (m.get("panels") or {}).get("monitoring_v2", {}).get("status"))
+    if isinstance(panel, dict): panel["triggers"] = trig    # contracted home: monitoring_v2.triggers
+    m["triggers"] = trig                                    # mirror, so a panel-less model still reports
+    m["alerts"] = alerts_for(m, trig)
+    m["trigger_state"] = ("breach" if any(t["state"] == "breach" for t in trig)
+                          else "watch" if any(t["state"] == "watch" for t in trig) else "ok")
+    m["card_issue_counts"] = {"error": sum(i["severity"] == "error" for i in issues),
+                              "warn": sum(i["severity"] == "warn" for i in issues)}
     return m
 
+def inject_breach(panel, m):
+    """--test-breach: put a synthetic PSI 0.30 into one feature-month, in memory only, so the
+    trigger → alert → header-chip path can be proved end to end without waiting for real drift."""
+    if not isinstance(panel, dict): return
+    feats = [f for f in (panel.get("features") or []) if f.get("kind", "cross_sectional") == "cross_sectional"]
+    if not feats or not feats[0].get("psi"): return
+    f = feats[0]; i = len(f["psi"]) - 1
+    f["psi"][i] = 0.30
+    f["synthetic"] = True
+    panel["synthetic_breach"] = {"feature": f.get("name"), "month": (panel.get("months") or ["?"])[i],
+                                 "psi": 0.30, "note": "SYNTHETIC — injected by --test-breach, in memory only"}
+    print(f"  [--test-breach] injected PSI 0.30 at {m['id']} {f.get('name')} @ "
+          f"{(panel.get('months') or ['?'])[i]}")
+
 def main():
+    if TEST_BREACH and not OUT_PATH:
+        print("--test-breach needs a scratch output path: engine_models.py --test-breach /tmp/feed.json",
+              file=sys.stderr)
+        return 2
     models = [x for x in (build_model(e) for e in REG["models"]) if x]
     # as_of = last settled session in the price panel (not the run date) so the freshness
     # badge ages this tab like every other tab
     try: as_of = prices()[0].index.max().date().isoformat()
     except Exception: as_of = TODAY.date().isoformat()
-    feed = {"as_of": as_of, "run_date": TODAY.date().isoformat(), "policy": POLICY, "models": models,
+    alerts = [a for m in models for a in m.get("alerts", [])]
+    issues = sum(len(m.get("card_issues") or []) for m in models)
+    feed = {"schema_version": SCHEMA_VERSION,
+            "as_of": as_of, "run_date": TODAY.date().isoformat(), "policy": POLICY, "models": models,
+            "alerts": sorted(alerts, key=lambda a: (a["severity"] != "red", a["model_id"], a["trigger_id"])),
             "summary": {"n_models": len(models),
                         "by_status": pd.Series([m["status"] for m in models]).value_counts().to_dict(),
                         "by_tier": pd.Series([m["tier"] for m in models]).value_counts().to_dict(),
                         "overdue": sum(m["cadence"]["overdue_retrain"] or m["cadence"]["overdue_validation"] for m in models),
-                        "open_high": sum(m["validation"].get("open_high", 0) for m in models)}}
+                        "open_high": sum(m["validation"].get("open_high", 0) for m in models),
+                        "alerts_by_severity": {s: sum(a["severity"] == s for a in alerts) for s in ("red", "amber")},
+                        "card_issues": issues,
+                        "card_errors": sum(m.get("card_issue_counts", {}).get("error", 0) for m in models)}}
+    # models.json belongs to the Model Lab tab — this feed is only ever mrm_models.json
+    dest = OUT_PATH or os.path.join(WEB, "mrm_models.json")
+    os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
     os.makedirs(WEB, exist_ok=True)
-    json.dump(feed, open(os.path.join(WEB, "mrm_models.json"), "w"), indent=0, default=str)  # models.json belongs to the Model Lab tab
-    print(f"mrm_models.json: {len(models)} models; " + "; ".join(
+    json.dump(feed, open(dest, "w"), indent=0, default=str)
+    print(f"{os.path.basename(dest)}: {len(models)} models; "
+          f"alerts {feed['summary']['alerts_by_severity']}; card issues {issues}; " + "; ".join(
         f"{m['id']} {m['name']} tier {m['tier']} v{m['version']} outputs={'ok' if m['outputs'] else 'none'} "
         f"hist={len(m['outputs_history'])}" for m in models))
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)
