@@ -72,6 +72,7 @@ effort S/M/L, I = impact H/M/L.
 | 23 | Public showcase mode (publication + redaction block) | M | M | 3 |
 | 24 | Policy as data (`policy.json`), versioned, with attestation log | S | M | — |
 | 25 | Inventory heat views: due-date calendar + findings ageing | M | M | 8, 24 |
+| 26 | Suite-comparison columns (coverage, strengths, known limitations, data refresh) in the All set + Compare view | S | M | lane-E summary block |
 
 ### Detail
 
@@ -387,3 +388,18 @@ mode. Order matters — a portfolio view over one model, or a regulatory map ove
 only on the owner's approval; market data from TradingView or IBKR only (`lineage.inputs[].source` should make any other source
 structurally visible); bump the `?v=` cache buster in `web/index.html` on every `app.js` / `styles.css` edit; snapshot `app.js` and
 check its mtime before writing, since other sessions edit the same file.
+
+### 26. Suite-comparison columns (added 2026-09-02, second pass over the model documents)
+
+**What.** Vendor model suites are compared on one slide with seven columns: core methodology · primary inputs · outputs ·
+typical use & coverage · strengths · known limitations · data refresh. The lane-E summary block already carries the first
+three; add the optional `coverage`, `strengths` (≤2), `limitations` (≤2) and `data_refresh` fields (spec in the skill's
+`documentation-templates.md` §(c)) and render them in the **All** column set and as rows in the **Compare** view.
+
+**Why.** At 100 models the question is rarely "how good is this one" but "which of these is fit for this population, and
+what is each one known to get wrong". Strengths and limitations side by side is what a validator reads first; data refresh
+tells the user whether a stale-looking output is a defect or the cadence.
+
+**Contract.** All four optional; engine passes through, derives nothing (limitations must be authored, never inferred from
+`development.limitations` — the card's list is long-form, the summary needs the two that change use). UI: clamp to 2 lines,
+Compare view shows them as a 4-row block under the existing metrics block. Effort S; no new data.

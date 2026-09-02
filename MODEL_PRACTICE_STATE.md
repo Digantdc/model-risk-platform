@@ -52,10 +52,12 @@ Existing learnings (do not redo): growth-model/validation/best_practice.md,
 - D  platform plan → model-risk-platform/docs/PLATFORM_ENHANCEMENT_PLAN.md
 - E  summary table build → MODEL_CARD.json summary block, engine pass-through, MODELS_SCHEMA.md,
      app.js/styles.css MRM inventory redesign, index.html ?v= bump, localhost verify
+- A1b/A2b (2026-09-02, second pass on the ORIGINAL docs now at <local model-documents folder>/:
+     tables + embedded figures + suite-comparison image; extracts/deltas/images in scratchpad mdocs/) → update lessons-*.md in place
 - Main: merge A→SKILL.md, consolidate, commit repos, memory update, report. Deploy: HOLD.
 
 ## Status
-- [x] A1 · [x] A2 · [x] B1 · [x] B2 · [x] C · [x] D · [x] E · [x] merge · [x] commit · [ ] owner review
+- [x] A1 · [x] A2 · [x] A1b · [x] A2b · [x] B1 · [x] B2 · [x] C · [x] D · [x] E · [x] merge · [x] commit · [ ] owner review
 
 ## Owner review (pending)
 - Review http://127.0.0.1:8799/#mrm — Overview | Governance | All pills, Region/Used-for filters, top picks, perf chips.
@@ -63,3 +65,13 @@ Existing learnings (do not redo): growth-model/validation/best_practice.md,
   push growth-model + model-risk-platform (commits are local only: 0a1caed/+plan, d46d48d/+docs).
 - Open: only M-001 registered (filters single-valued); iCloud source documents still EPERM (extracts used);
   regulations.md items tagged (verify) need a check before quoting; E0 delisted-name probe is the first moonshot experiment.
+
+## Second pass (2026-09-02, originals in <local model-documents folder>/) — COMPLETE
+- Deltas vs the earlier extracts: ~135KB of table rows + 59 embedded figures + the suite-comparison image
+  (extraction script + deltas + images in the session scratchpad mdocs/; resume-points PDF has no model-doc content).
+- lessons-development.md 433→585 lines (table shapes, 21-figure catalogue, +9 failure patterns, suite table, 30 Qs);
+  lessons-validation.md 835→1080 lines (replication/back-test/threshold/observation table shapes, 20-figure
+  catalogue, patterns 36-50, failure lessons 26-33, 35 Qs); SKILL.md §7 now 26 distilled lessons;
+  documentation-templates.md summary spec + optional coverage/strengths/limitations/data_refresh;
+  PLATFORM_ENHANCEMENT_PLAN.md item 26 (suite-comparison columns). Leak scans clean.
+- BUILD HOLD: nothing from the plans is built until the owner approves; localhost table from lane E stays as shipped.
