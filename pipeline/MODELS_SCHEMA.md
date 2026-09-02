@@ -23,6 +23,7 @@ with forward performance recomputed from `data/ohlcv.parquet` on every run).
   "models": [ {
     "id": "M-001", "name": "Moonshot Odds Model", "slug": "moonshot",
     "category": "Equity · cross-sectional ML", "asset_class": "US equities",
+    "summary": { ... },                        // schema v2 — the inventory row; see "summary (v2)" below
     "status": "production",                    // development | validated | production | monitoring | retired
     "owner": "Digant", "created": "2026-09-01",
     "version": "v2", "versions": [             // lineage, newest last
@@ -91,6 +92,49 @@ with forward performance recomputed from `data/ohlcv.parquet` on every run).
 ```
 Snapshots persist each pick's `entry_close` at creation (data/model_outputs.json) so tracking never
 drifts with later panel revisions. Fractions everywhere (×100 on display).
+
+### summary (v2, 2026-09-02) — the inventory row
+One block per model so 100 models can be read at a glance: what question it answers, how, on what,
+what it emits, what it currently likes, and how well it scores. Authored in the model repo's
+`MODEL_CARD.json` (top-level `summary`, beside `asset_class`); the engine passes it through and
+fills anything missing from the card's own `development` narrative — it never invents a claim.
+
+```jsonc
+"summary": {
+  "region":   ["US"],                       // codes: US | India | Singapore | Europe | UK | Global
+  "scope":    "single-country",             // single-country | multi-country | global
+  "problem":  "Which US-listed stocks return ≥+150% over 12 months, …?",  // the thesis, ≤110 chars
+  "method":   "RandomForest classifier, monthly cohorts, purged-block CV",  // ≤60
+  "inputs":   "42 price/volume/regime features + 13 SEC point-in-time fundamentals",  // ≤80
+  "output":   "Rank-ordered monthly shortlist; p(+150%) over 12m, consumed as ranks", // ≤80
+  "horizon":  "12m (+6m companion)",        // rendered as a chip next to the output
+  "universe": "US listings ≥$2M/day, ≥$1, ≥1y listed (~3,000 names)",      // ≤60
+  "used_for": ["25% momentum/speculative sleeve", "Models · Outputs"],     // consuming sleeves/tabs → filter
+  "perf":     [["Gate AUC 12m","0.826"], ["prec@20","17.9% vs 4.9% base"], ["Decile-10 lift","3.3×"]],  // ≤3 pairs
+  // engine-written, never authored in the card:
+  "top_picks": [{"symbol":"EOSE","rank":11,"thesis":"…"}],                 // first 3 outputs.recommendations
+  "as_of_picks": "2026-09-01"               // snapshot date those picks came from
+}
+```
+
+Engine fallbacks when a card omits a field (`build_summary(card, outputs)`):
+
+| field | fallback |
+|---|---|
+| `region` | keyword map (word-boundary) over `asset_class` + `category` + `development.purpose` |
+| `scope` | region count: 1 → `single-country`, ≥2 → `multi-country`, contains `Global` → `global` |
+| `problem` | first sentence of `development.purpose` |
+| `method` | first clause of `development.methodology` (to the first `.`, `;` or dash) |
+| `inputs` | first clause of `development.data_inputs` |
+| `output` | first sentence of `development.use` |
+| `perf` | `development.performance.headline[:3]` |
+| `horizon`, `universe`, `used_for` | empty — the UI renders "—" |
+| `top_picks`, `as_of_picks` | always engine-written from `outputs.recommendations`, so the UI never scans the outputs table |
+
+UI: the Models inventory has three column sets — **Overview** (region · problem · method · inputs ·
+output+horizon · top picks · performance · status/tier/rating), **Governance** (cadence dates,
+observation counts, repo) and **All** — plus Region and Used-for filters. Search matches
+problem/method/output text as well as id/name/category.
 
 UI contract: the Models tab renders ONLY from this file; symbol cells link into the existing
 Companies/Fundamentals views via the dashboard's existing symbol-navigation helper.

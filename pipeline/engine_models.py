@@ -6,7 +6,7 @@ truth) + result artifacts the card points to; maintains data/model_outputs.json 
 output snapshots, one per scoring date) and recomputes forward performance of every snapshot
 from data/ohlcv.parquet + benchmarks.parquet on each run. Contract: pipeline/MODELS_SCHEMA.md.
 """
-import json, os, sys
+import json, os, re, sys
 from datetime import date, datetime
 import numpy as np
 import pandas as pd
@@ -51,6 +51,73 @@ def walk(obj, key):
 
 def add_months(d, m):
     return (pd.Timestamp(d) + pd.DateOffset(months=m)).date().isoformat()
+
+# ---------------- summary block (schema v2) ----------------
+"""One row of the inventory table, straight from the card. A card that predates the
+`summary` block still renders: every field below has a fallback derived from the
+development narrative the card already carries, so nothing here invents a claim."""
+REGION_KEYS = [                      # code, word-boundary keywords searched in the card's text
+    ("US", ["us", "u\\.s\\.", "usa", "united states", "american", "nasdaq", "nyse"]),
+    ("India", ["india", "indian", "nse", "bse", "nifty"]),
+    ("Singapore", ["singapore", "sgx", "straits times"]),
+    ("Europe", ["europe", "european", "eurozone", "euro", "stoxx"]),
+    ("UK", ["uk", "united kingdom", "britain", "british", "lse", "ftse"]),
+    ("Global", ["global", "world", "worldwide", "cross-market", "multi-market", "all markets"]),
+]
+
+def _sentence(text, n=1):
+    """First n sentences of a narrative field, whitespace-collapsed."""
+    s = " ".join(str(text or "").split())
+    if not s: return ""
+    parts = re.split(r"(?<=[.?!])\s+", s)
+    return " ".join(parts[:n]).strip()
+
+def _clause(text):
+    """First clause — up to the first sentence end, semicolon or em-dash."""
+    s = " ".join(str(text or "").split())
+    if not s: return ""
+    return re.split(r"(?<=[.?!])\s|;| — | – ", s)[0].strip()
+
+def derive_region(*texts):
+    blob = " ".join(str(t or "") for t in texts).lower()
+    out = []
+    for code, keys in REGION_KEYS:
+        if any(re.search(r"(?<![\w-])" + k + r"(?![\w-])", blob) for k in keys) and code not in out:
+            out.append(code)
+    return out
+
+def derive_scope(regions):
+    if not regions: return ""
+    if "Global" in regions: return "global"
+    # Europe is a bloc, not a country: one Europe code is still multi-country
+    return "multi-country" if (len(regions) > 1 or "Europe" in regions) else "single-country"
+
+def build_summary(card, outputs):
+    """`summary` (schema v2): the at-a-glance row for the model inventory. Pass-through of
+    card.summary, with a fallback derived from card.development for every missing field;
+    `top_picks` is always engine-written so the UI never scans the outputs table."""
+    s = dict(card.get("summary") or {})
+    dev = card.get("development") or {}
+    if not s.get("region"):
+        s["region"] = derive_region(card.get("asset_class"), card.get("category"), dev.get("purpose"))
+    if isinstance(s.get("region"), str): s["region"] = [s["region"]]
+    if not s.get("scope"): s["scope"] = derive_scope(s.get("region") or [])
+    if not s.get("problem"): s["problem"] = _sentence(dev.get("purpose"))
+    if not s.get("method"): s["method"] = _clause(dev.get("methodology"))
+    if not s.get("inputs"): s["inputs"] = _clause(dev.get("data_inputs"))
+    if not s.get("output"): s["output"] = _sentence(dev.get("use"))
+    if not s.get("universe"): s["universe"] = ""
+    if not s.get("horizon"): s["horizon"] = ""
+    if not s.get("used_for"): s["used_for"] = []
+    if isinstance(s.get("used_for"), str): s["used_for"] = [s["used_for"]]
+    if not s.get("perf"):
+        h = ((dev.get("performance") or {}).get("headline")) or []
+        s["perf"] = [list(p)[:2] for p in h[:3] if isinstance(p, (list, tuple)) and len(p) >= 2]
+    recs = ((outputs or {}).get("recommendations")) or []
+    s["top_picks"] = [{"symbol": r.get("symbol"), "rank": r.get("rank"), "thesis": r.get("thesis", "")}
+                      for r in recs[:3] if r.get("symbol")]
+    s["as_of_picks"] = (outputs or {}).get("as_of")
+    return s
 
 # ---------------- price panel (loaded once, lazily) ----------------
 _px = {}
@@ -255,6 +322,7 @@ def build_model(entry):
     # outputs + history with forward performance
     out, picks = build_outputs(root, card["outputs"])
     m["outputs"] = out
+    m["summary"] = build_summary(card, out)      # inventory row (schema v2) — card first, derived second
     hist_path = os.path.join(DATA, "model_outputs.json")
     hist = load_json(hist_path) or {}
     hm = hist.setdefault(m["id"], [])
