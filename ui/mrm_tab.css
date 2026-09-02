@@ -108,6 +108,54 @@ td.mrm-picks { white-space: normal; max-width: 420px; line-height: 1.6; }
 .mrm-overdue { color: var(--bear); font-weight: 700; white-space: nowrap; }
 .mrm-clip { white-space: normal; line-height: 1.35; display: block; max-width: 340px; }
 
+/* ── INVENTORY: COLUMN SETS + THE SUMMARY ROW (2026-09-02) ───────────────────────
+   One row per model has to answer where it operates, what it answers, how, on what,
+   what it emits, what it likes now and how well it scores — at ~1,400px, for 100 rows.
+   So: narrative cells clamp to two lines with the full text on the title, and the wide
+   column sets scroll sideways inside the app frame (#table-wrap), never the page. */
+.mrm-invbar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 6px 0 4px; }
+.mrm-colsets { display: inline-flex; gap: 4px; }
+.mrm-invbar .mrm-count { margin: 0; }
+/* The inventory table does NOT open its own scrollport: #table-wrap is the page's
+   scroll box on every tab, and `table.scanner th`'s sticky top only holds against it.
+   Any overflow value but `visible` here would make .mrm-tw the scrollport instead and
+   the header would scroll away with the rows. The wide column sets therefore scroll
+   sideways in #table-wrap — inside the app frame, never the page. */
+.mrm-tw-inv { overflow: visible; }
+.mrm-rgn { white-space: nowrap; }
+.mrm-tile-n .mrm-rgn { font-size: 11px; vertical-align: 3px; }
+.mrm-clamp {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  overflow: hidden; white-space: normal; overflow-wrap: anywhere; line-height: 1.3;
+}
+.mrm-clamp1 { -webkit-line-clamp: 1; line-clamp: 1; }
+.mrm-hz { font-size: 10px; padding: 0 5px; line-height: 1.35; vertical-align: 1px; }
+.mrm-perf {
+  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 11.5px; line-height: 1.45; font-variant-numeric: tabular-nums; cursor: help;
+}
+.mrm-perf-k { color: var(--muted); font-weight: 400; }
+.mrm-perf-more { color: var(--muted); font-size: 10.5px; }
+.mrm-pick { margin-right: 3px; }
+td.mrm-c-region, td.mrm-c-picks { white-space: normal; line-height: 1.45; }
+td.mrm-c-used { white-space: normal; line-height: 1.6; }
+td.mrm-name .mrm-nm { display: block; overflow: hidden; text-overflow: ellipsis; }
+td.mrm-name .hc-name.mrm-sub { max-width: none; font-weight: 400; }
+table.mrm-t th.mrm-nosort { cursor: default; }
+table.mrm-t th.mrm-nosort:hover { color: var(--muted); }
+/* Overview column widths — tuned so the set fits ~1,400px without a horizontal scroll */
+table.mrm-cols-overview td.mrm-name { max-width: 148px; }
+table.mrm-cols-overview td.mrm-c-problem { max-width: 210px; min-width: 140px; }
+table.mrm-cols-overview td.mrm-c-method { max-width: 148px; }
+table.mrm-cols-overview td.mrm-c-inputs { max-width: 148px; }
+table.mrm-cols-overview td.mrm-c-output { max-width: 165px; }
+table.mrm-cols-overview td.mrm-c-picks { max-width: 124px; }
+table.mrm-cols-overview td.mrm-c-perf { max-width: 148px; }
+table.mrm-cols-all td.mrm-name { max-width: 150px; }
+table.mrm-cols-all td.mrm-c-problem, table.mrm-cols-all td.mrm-c-method,
+table.mrm-cols-all td.mrm-c-inputs, table.mrm-cols-all td.mrm-c-output { max-width: 200px; }
+table.mrm-cols-all td.mrm-c-picks { max-width: 130px; }
+
 /* tier badges: 1 = highest risk */
 .mrm-tier {
   display: inline-block; min-width: 26px; text-align: center; padding: 1px 6px; border-radius: 5px;
@@ -223,4 +271,25 @@ table.mrm-t tr[data-mrm-ovin] { cursor: pointer; }
 table.mrm-t tr[data-mrm-ovin].row-marked td { background: var(--accent-soft); }
 td.mrm-nm { white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .mrm-track .mrm-block-h { margin-top: 4px; }
+
+/* picks-only outputs (2026-09-02): basket badge, the scanners' ＋/✓ mark on pick rows,
+   the face bar (Companies column sets + hand-off buttons), the GitHub note, and the
+   two fold-away summaries. Theme tokens throughout, so dark mode needs nothing here. */
+.mrm-basket { font-size: 10px; padding: 0 5px; margin-left: 4px; vertical-align: 1px; line-height: 1.4; }
+td.mrm-symtd .sl-mark { margin-right: 5px; }
+table.mrm-t tr[data-mrm-pick] { cursor: pointer; }
+table.mrm-face td { white-space: nowrap; }
+table.mrm-face td.mrm-symtd, table.mrm-face td.name-cell, table.mrm-face td.sector-cell { white-space: normal; }
+table.mrm-face td.mrm-symtd { white-space: nowrap; }
+.mrm-facebar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 2px 0 8px; }
+.mrm-open { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-left: auto; font-size: 12px; }
+.mrm-open-list { font-size: 11px; }
+.mrm-btn-sm { padding: 1px 8px; font-size: 11.5px; }
+.mrm-fullnote { margin-top: 8px; font-size: 12px; }
+.mrm-sumbar { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin: 0 0 6px; font-size: 12px; }
+.mrm-sumtog { color: var(--muted); }
+.mrm-mhead-row .mrm-sumtog { margin-left: auto; }
+.mrm-mhead-compact { padding-bottom: 6px; }
+.mrm-mname-sm { font-size: 13.5px; }
+.mrm-mhead-out { font-size: 12px; }
 /* ===== END MODELS TAB ===== */

@@ -367,7 +367,11 @@ def build_model(entry):
 
 def main():
     models = [x for x in (build_model(e) for e in REG["models"]) if x]
-    feed = {"as_of": TODAY.date().isoformat(), "policy": POLICY, "models": models,
+    # as_of = last settled session in the price panel (not the run date) so the freshness
+    # badge ages this tab like every other tab
+    try: as_of = prices()[0].index.max().date().isoformat()
+    except Exception: as_of = TODAY.date().isoformat()
+    feed = {"as_of": as_of, "run_date": TODAY.date().isoformat(), "policy": POLICY, "models": models,
             "summary": {"n_models": len(models),
                         "by_status": pd.Series([m["status"] for m in models]).value_counts().to_dict(),
                         "by_tier": pd.Series([m["tier"] for m in models]).value_counts().to_dict(),
