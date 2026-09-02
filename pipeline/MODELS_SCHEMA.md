@@ -91,7 +91,11 @@ with forward performance recomputed from `data/ohlcv.parquet` on every run).
   "hi_since_date":"...","lo_since_date":"...","days_since":1,"sessions_since":1,"spy_ret":0.003,"alpha_now":0.022,
   "hit50":false,"hit100":false,"hit150":false,"hit150_ever":false,"hit50_ever":false,
   "state_now":"0..+50%","verdict":"working","thesis":"..." } ],
-"outputs_history[].forward": "+ median_mfe, median_mae, hit150_ever (per-vintage scoreboard)"
+"outputs_history[].forward": "+ median_mfe, median_mae, hit150_ever (per-vintage scoreboard, whole screen)",
+"outputs_history[].forward_basket": "same shape, computed on basket=true picks only (the validated K)",
+"outputs_history[].n_basket": 20
+// UI (2026-09-02): the per-pick tracking table is NOT rendered — the site shows "Results by vintage"
+// only (Screen row + Core basket row per snapshot date); `tracking[]` stays in the feed for tooling.
 ```
 Snapshots persist each pick's `entry_close` at creation (data/model_outputs.json) so tracking never
 drifts with later panel revisions. Fractions everywhere (×100 on display).
