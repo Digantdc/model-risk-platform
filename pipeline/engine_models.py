@@ -352,6 +352,10 @@ def build_model(entry):
     for h in hm:
         syms = [p["symbol"] if isinstance(p, dict) else p for p in h["picks"]]
         h["forward"] = forward_perf(syms, h["date"])
+        # the validated K-name core basket scored separately from the wider screen
+        bsyms = [p["symbol"] for p in h["picks"] if isinstance(p, dict) and p.get("basket")]
+        h["forward_basket"] = forward_perf(bsyms, h["date"]) if bsyms else None
+        h["n_basket"] = len(bsyms)
         rows = track_picks(h["picks"], h["date"])
         for r in rows: r["vintage"] = h["date"]; r["version"] = h.get("version")
         tracking.extend(rows)
