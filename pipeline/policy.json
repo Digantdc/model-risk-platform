@@ -1,6 +1,6 @@
 {
- "version": "1.0",
- "effective": "2026-09-02",
+ "version": "1.1",
+ "effective": "2026-09-03",
  "note": "Single source of the tiering matrix, cadence table, definitions and monitoring triggers. Lifted out of engine_models.py so the policy is data, not code; docs/MODEL_TIERING_POLICY.md is the prose of the same object and must be edited with it.",
  "materiality_levels": [
   "High",
@@ -56,6 +56,53 @@
   },
   "triggers": "PSI > 0.25 any month or > 0.10 sustained 3 months; realized top-decile hit rate below validated floor for 3 matured cohorts; a High observation opened; data/universe/label/feature change; regime gate closed > 6 months. Champion/challenger decisions forced within 60-90 days.",
   "ratings": "FIT FOR PURPOSE · FIT FOR LIMITED USE / RELIABLE WITH CONDITIONS · NOT RELIABLE. Observations: High = changes how outputs are used; Medium = materially qualifies; Low = documentation/robustness."
+ },
+ "classification_test": {
+  "purpose": "Decides whether an inventory entry is a MODEL (validated, tiered, monitored, retrained) or a TOOL (registered, reviewed, not validated). Applied in order; the first 'no' makes the entry a tool. Owner's prior: DCF/WACC calculate, ML predicts.",
+  "tests": [
+   {
+    "id": "T0",
+    "key": "complex",
+    "question": "complex — not simple arithmetic, a spreadsheet lookup or a fixed deterministic rule (SR 26-2 definition, Fed/OCC/FDIC 17 Apr 2026, supersedes SR 11-7)."
+   },
+   {
+    "id": "T1",
+    "key": "estimates_unknown",
+    "question": "output is an estimate/prediction of an unknown or uncertain quantity (future return, probability, unobservable fair value / implied parameter), not a restatement of inputs."
+   },
+   {
+    "id": "T2",
+    "key": "theory_assumptions",
+    "question": "applies statistical/economic/financial/mathematical theory with assumptions or fitted parameters that could be wrong (simplifies reality). Any data-fitted component (ML, regression, calibration, thresholds tuned on a backtest) ⇒ T2 = yes and fitted_to_data = yes."
+   },
+   {
+    "id": "T3",
+    "key": "decision_use",
+    "question": "output changes a decision (screen membership, rank, size, entry/exit, hedge)."
+   }
+  ],
+  "rule": "model iff T0, T1, T2 and T3 are all yes; otherwise tool. The card records T1-T3 (+ fitted_to_data); T0 is recorded as tests.complex when it is the deciding test — an explicit complex = false makes the entry a tool. fitted_to_data forces T2 = yes and is what gives an entry a retrain frequency.",
+  "rules": [
+   "(a) Classify the ESTIMATION STEP, not the arithmetic wrapper: BSM and WACC are tools when the vol / beta they consume is an input; a fitted vol forecast feeding them is the model.",
+   "(b) Data-tuned thresholds are fitted parameters, so backtested screens are rule MODELS (subtype rule), not tools.",
+   "(c) Materiality override (DQM, PRA SS1/23): a tool that is material or sensitive carries review_as_model = true and is treated like a model — see review_as_model."
+  ],
+  "subtypes": {
+   "model": {
+    "ml": "fitted: parameters learned from data (RF, GBM, regression, calibration layer).",
+    "structural": "theory maths with embedded assumptions: DCF fade path, DDM, BSM, EVA.",
+    "rule": "threshold signal validated/tuned on data."
+   },
+   "tool": {
+    "calculator": "deterministic formula on known inputs; assumptions are explicit inputs, e.g. WACC, ratios, PSI.",
+    "data": "pipeline/dedupe/ETL.",
+    "report": "aggregation, leaderboard, dashboard face."
+   }
+  },
+  "review_as_model": "DQM rule (PRA SS1/23 deterministic quantitative methods): a tool that is material or sensitive — feeds a model's inputs, sizes positions or moves capital — carries classification.review_as_model = true and is tiered, validated and monitored like a model while keeping its T- id and tool class. Otherwise a tool is reviewed (inputs, formula, reconciliation to a reference), not validated: validation = {\"status\": \"n/a\", \"note\": \"…\"} is accepted.",
+  "override": "The owner may overrule the test outcome with classification.override = {class, by, date, why}. The engine applies the override class and records effective_class + override_applied = true, keeping declared_class and test_class beside it so the disagreement stays visible.",
+  "ids": "Models keep M-### ; tools get T-### (registry sequence, never reused). Both live in the same inventory; the feed sorts M- before T-.",
+  "engine_defaults": "class: card > T1-T3 tests > id prefix. subtype: 'structural' for models, 'calculator' for tools when absent. frequency.retrain: tier cadence for models and fitted tools, 'n/a (no fitted parameters)' for other tools; revalidation = tier revalidate_months; monitoring = tier monitor; scoring is never invented."
  },
  "psi_bands": {
   "watch": 0.1,
@@ -135,5 +182,145 @@
    "action": "Commission the re-validation; the current rating cannot be relied on past its cadence."
   }
  ],
- "guidance_doc": "https://github.com/Digantdc/model-risk-platform/blob/main/docs/MRM_GUIDANCE.md"
+ "regulations": [
+  {
+   "jurisdiction": "US",
+   "instrument": "SR 26-2 (replaces SR 11-7, SR 21-8)",
+   "issuer": "Fed / OCC / FDIC",
+   "date": "2026-04-17",
+   "effective": null,
+   "scope": "Banks; 'most relevant' for >$30B assets; no fixed compliance date",
+   "model_definition_note": "'Complex' quantitative method; excludes simple arithmetic and deterministic rules",
+   "tools_dqm_ai_note": "Explicit non-model carve-out; materiality-tiered; GenAI / agentic AI out of scope (RFI pending)",
+   "url": "https://www.federalreserve.gov/supervisionreg/srletters/SR2602.htm"
+  },
+  {
+   "jurisdiction": "UK",
+   "instrument": "PRA SS1/23 Model risk management principles for banks",
+   "issuer": "PRA",
+   "date": "2023-05-17",
+   "effective": "2024-05-17",
+   "scope": "Banks, building societies and investment firms with internal-model (IRB/IMA/IMM) approval",
+   "model_definition_note": "Firm-defined, but must cover complex spreadsheets and AI/ML",
+   "tools_dqm_ai_note": "Explicit DQM concept: material + complex deterministic quantitative methods get relevant MRM treatment; no confirmed extension beyond IM-approved firms",
+   "url": "https://www.bankofengland.co.uk/prudential-regulation/publication/2023/may/model-risk-management-principles-for-banks-ss"
+  },
+  {
+   "jurisdiction": "EU",
+   "instrument": "ECB Guide to Internal Models / TRIM; EU AI Act (Reg. 2024/1689) + Digital Omnibus",
+   "issuer": "ECB; EU",
+   "date": "2024-08-01",
+   "effective": "2026-08-02",
+   "scope": "Internal-model banks (ECB); AI Act economy-wide",
+   "model_definition_note": "Internal models = regulatory-capital models; AI Act: 'AI system', risk-tiered",
+   "tools_dqm_ai_note": "Omnibus (in force 27 Jul 2026) delayed high-risk dates: Annex III incl. credit scoring 2 Dec 2027, Annex I 2 Aug 2028; Art.50 transparency unchanged at 2 Aug 2026",
+   "url": "https://www.gibsondunn.com/eu-ai-act-omnibus-agreement-postponed-high-risk-deadlines-and-other-key-changes/"
+  },
+  {
+   "jurisdiction": "Canada",
+   "instrument": "OSFI Guideline E-23 Model Risk Management",
+   "issuer": "OSFI",
+   "date": "2025-09-11",
+   "effective": "2027-05-01",
+   "scope": "All FRFIs (banks, insurers, trusts); federally regulated pension plans excluded",
+   "model_definition_note": "Broad: 'all methodologies that process input data to generate results'; AI/ML expressly included",
+   "tools_dqm_ai_note": "5 lifecycle stages (design, review/approval, deployment, monitoring, decommission); review proportional to inherent risk; no separate tool carve-out",
+   "url": "https://www.blakes.com/insights/osfi-releases-final-guideline-e-23-for-model-risk-management-and-ai-use-by-frfis/"
+  },
+  {
+   "jurisdiction": "Singapore",
+   "instrument": "MAS AI Model Risk Management info paper (Dec 2024); Guidelines on AI Risk Management (consultation)",
+   "issuer": "MAS",
+   "date": "2025-11-13",
+   "effective": null,
+   "scope": "All FIs; proportionate to size and AI use; consultation closed 31 Jan 2026, final not yet issued",
+   "model_definition_note": "FEAT (2018) principles; AI-RM guidelines cover the full AI lifecycle incl. GenAI and agents",
+   "tools_dqm_ai_note": "Proposed 12-month transition after issuance; non-binding supervisory expectations; not final as of Sep 2026",
+   "url": "https://www.mas.gov.sg/publications/consultations/2025/consultation-paper-on-guidelines-on-artificial-intelligence-risk-management"
+  },
+  {
+   "jurisdiction": "India",
+   "instrument": "RBI Regulatory Principles for Model Risk Management, 2026 (draft)",
+   "issuer": "RBI",
+   "date": "2026-06-24",
+   "effective": null,
+   "scope": "11 categories of regulated entities (banks, NBFCs, ARCs, CICs, co-op banks, AIFIs…); all models incl. third-party and AI/ML",
+   "model_definition_note": "Broadened from the credit-only Aug 2024 draft (never final) to all models; to supersede Ch.3 of the 2002 Credit Risk Guidance Note",
+   "tools_dqm_ai_note": "Board-approved policy; new models comply within 3 months of issuance, existing within 6 (as drafted); comments closed 24 Jul 2026, still not final",
+   "url": "https://www.lexology.com/library/detail.aspx?g=3ca3573e-7f9b-4ba3-9aff-97c7073b20bf"
+  },
+  {
+   "jurisdiction": "Hong Kong",
+   "instrument": "HKMA Supervisory Policy Manual; GenAI consumer-protection circular",
+   "issuer": "HKMA",
+   "date": "2024-08-19",
+   "effective": null,
+   "scope": "Banks; the GenAI circular covers customer-facing use",
+   "model_definition_note": "IRB validation modules; no separate 'model' definition surfaced",
+   "tools_dqm_ai_note": "GenAI circular requires opt-out / human intervention and continuous output monitoring; GenAI Sandbox++ expanded 5 Mar 2026",
+   "url": "https://www.hkma.gov.hk/eng/news-and-media/press-releases/2026/03/20260305-3/"
+  },
+  {
+   "jurisdiction": "Japan",
+   "instrument": "FSA Principles for Model Risk Management; AI Discussion Paper v1.1",
+   "issuer": "JFSA",
+   "date": "2021-11-12",
+   "effective": null,
+   "scope": "Initially the largest internationally active banks",
+   "model_definition_note": "8 principles: governance, inventory, development, validation, monitoring, vendor-model mitigation, audit",
+   "tools_dqm_ai_note": "AI Discussion Paper (v1.0 Mar 2025, v1.1 Mar 2026) links AI risk to the MRM principles via three lines of defence; accountability, verifiability, fairness",
+   "url": "https://www.fsa.go.jp/en/news/2026/20260303/aidp.html"
+  },
+  {
+   "jurisdiction": "Australia",
+   "instrument": "APRA CPS 230 Operational Risk Management; CPG 235 Data",
+   "issuer": "APRA",
+   "date": "2025-07-01",
+   "effective": "2025-07-01",
+   "scope": "ADIs and insurers; no standalone model-risk standard",
+   "model_definition_note": "No APRA model definition; model risk sits inside the operational-risk framework",
+   "tools_dqm_ai_note": "Model resilience / third-party dependency in scope only where it supports a 'critical operation'",
+   "url": null
+  },
+  {
+   "jurisdiction": "Switzerland",
+   "instrument": "FINMA Guidance 08/2024 Governance and risk management when using AI",
+   "issuer": "FINMA",
+   "date": "2024-12-18",
+   "effective": null,
+   "scope": "Supervised financial institutions",
+   "model_definition_note": "No standalone model definition; targets AI-driven operational / model risk (robustness, correctness, explainability, bias)",
+   "tools_dqm_ai_note": "Requires a centralised AI inventory, governance and monitoring of AI use cases",
+   "url": "https://www.finma.ch/en/news/2024/12/20241218-mm-finma-am-08-24/"
+  },
+  {
+   "jurisdiction": "Basel / international",
+   "instrument": "BCBS digitalisation-of-finance report; BCBS 516 Operational Resilience; BIS FSI AI-explainability paper",
+   "issuer": "BCBS / BIS",
+   "date": null,
+   "effective": null,
+   "scope": "G-SIBs / D-SIBs directly; de facto standard elsewhere",
+   "model_definition_note": "No new 'model' definition",
+   "tools_dqm_ai_note": "BCBS 516 treats AI as critical infrastructure needing stress-testing and governance; BIS FSI paper on AI explainability for supervisors; no single BCBS AI-model-risk standard yet",
+   "url": "https://www.bis.org/fsi/fsipapers24.pdf"
+  }
+ ],
+ "regulations_row_shape": {
+  "jurisdiction": "e.g. US | UK | Canada | Singapore | India | EU",
+  "instrument": "e.g. SR 11-7 / SR 26-2, PRA SS1/23, OSFI E-23, MAS, RBI",
+  "issuer": "issuing authority",
+  "date": "YYYY-MM-DD publication date",
+  "effective": "YYYY-MM-DD effective date (or null)",
+  "scope": "who/what it applies to, one line",
+  "model_definition_note": "how the instrument defines a model, ≤240 chars",
+  "tools_dqm_ai_note": "what it says about tools / DQMs / AI systems, ≤240 chars",
+  "url": "source link"
+ },
+ "regulation_verification_note": "MODEL_TIERING_POLICY.md cites SR 26-2 (Fed/OCC/FDIC, 17 Apr 2026) as the successor to SR 11-7. The research lane recorded the citation with sources on 2026-09-03 (docs/MODEL_VS_TOOL_AND_REGULATIONS.md §1, §5); final verification of the citation before deploy is a main-session item.",
+ "guidance_doc": "https://github.com/Digantdc/model-risk-platform/blob/main/docs/MRM_GUIDANCE.md",
+ "changelog": [
+  "1.0 (2026-09-02): tier matrix, cadence, definitions, PSI bands, triggers lifted out of the engine.",
+  "1.1 (2026-09-03): classification_test (model vs tool), regulations[] placeholder + row shape, verification note."
+ ],
+ "regulations_source": "docs/MODEL_VS_TOOL_AND_REGULATIONS.md §3 (Sep 2026 snapshot, research lane); url = primary source from §5, null where §5 lists none (Australia)."
 }

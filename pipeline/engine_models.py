@@ -17,6 +17,15 @@ be describable entirely by its card:
   * failures are loud. Every load goes through validate_card + a recorded issue, so a dead path
     is a `card_issues` row, never a silent blank panel.
 
+Schema v3 (2026-09-03) — the inventory houses TOOLS beside MODELS (state: MODEL_HUB_STATE.md):
+  * `classification` (model|tool + subtype, the T1-T3 test, owner override) and `frequency`
+    (scoring / retrain / revalidation / monitoring) pass through from the card and are derived
+    when absent — the test lives in policy.json `classification_test`, the cadence in the tier;
+  * `outputs_status` is "ok" | "empty": an entry that publishes no ranked list says so in
+    `outputs_note` instead of the UI inventing one. `outputs.source` may be a CSV or an
+    exporter-written outputs.json (see MODELS_SCHEMA.md, schema v3);
+  * registry `include[]` globs auto-discover dashboard-native cards; explicit entries win on id.
+
 Usage:
     python3 pipeline/engine_models.py                      # write the real feed
     python3 pipeline/engine_models.py --test-breach /tmp/x.json
@@ -25,19 +34,28 @@ Usage:
     python3 pipeline/engine_models.py --registry R.json --out OUT.json
         run against a scratch registry/output, e.g. to dry-run a new or broken card.
 """
-import json, os, re, sys
+import glob, json, os, re, sys
 from datetime import date, datetime
 import numpy as np
 import pandas as pd
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3      # v3 (2026-09-03): classification / frequency / outputs_status / registry include
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from validate_card import validate_card      # noqa: E402  (needs HERE on the path first)
+from validate_card import validate_card, status_kind      # noqa: E402  (needs HERE on the path first)
 # the dashboard this platform feeds (engine lives in the model-risk-platform repo)
 DASH = os.environ.get("DASHBOARD_ROOT", "/Users/digant/Trading View/sp500-dashboard")
 DATA = os.path.join(DASH, "data"); WEB = os.path.join(DASH, "web", "data")
 ARGS = sys.argv[1:]
+
+def _nan_safe(o):
+    """NaN/Infinity are not JSON: a single one in an embedded panel blanks the whole Model Hub tab (2026-09-09 incident)."""
+    import math
+    if isinstance(o, float): return None if (math.isnan(o) or math.isinf(o)) else o
+    if isinstance(o, dict): return {k: _nan_safe(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)): return [_nan_safe(v) for v in o]
+    return o
+
 def _arg(flag, default=None):
     return ARGS[ARGS.index(flag) + 1] if flag in ARGS and ARGS.index(flag) + 1 < len(ARGS) else default
 REG = json.load(open(_arg("--registry", os.path.join(HERE, "models_registry.json"))))
@@ -113,6 +131,71 @@ def derive_scope(regions):
     # Europe is a bloc, not a country: one Europe code is still multi-country
     return "multi-country" if (len(regions) > 1 or "Europe" in regions) else "single-country"
 
+def _wordcap(text, cap, ellipsis=True):
+    """Truncate to `cap` chars at a word boundary. `ellipsis` appends '…' when truncated
+    (used for inputs_short/output_short); method_name wants a clean short name, no ellipsis."""
+    s = " ".join(str(text or "").split())
+    if len(s) <= cap:
+        return s
+    cut = s[:cap]
+    if " " in cut:
+        cut = cut[:cut.rfind(" ")]
+    cut = cut.rstrip(" ,;:—–-")
+    return (cut + "…") if ellipsis else cut
+
+def _method_name_fallback(method_text, cap=32):
+    """schema v3.1 §E: cut `summary.method` at the first ',' / ' — ' / '(' then word-cap to 32."""
+    s = " ".join(str(method_text or "").split())
+    if not s: return ""
+    idx = len(s)
+    for delim in (",", " — ", "("):
+        i = s.find(delim)
+        if i != -1 and i < idx: idx = i
+    return _wordcap(s[:idx].strip(), cap, ellipsis=False)
+
+def _rating_head(rating):
+    """The leading clause of `validation.rating`, upper-cased — everything before the first
+    ' — ' / ' · ' / '(' qualifier. A card that carves an exception out *after* its verdict
+    ('FIT FOR LIMITED USE — … NOT VALIDATED on NSE') is rated on the verdict; a card that leads
+    with the failure ('NOT VALIDATED (structure, direction, strikes) — FIT FOR LIMITED USE
+    (vol-regime legs only)') is rated on the failure. Mirrors mrmRatingShort() in web/app.js."""
+    s = " ".join(str(rating or "").split())
+    return re.split(r"\s+[\u2014\u2013\u00b7]\s+|\s*\(", s)[0].strip().upper()
+
+def _rating_short(validation):
+    """schema v3.1 §D: validation.rating -> FIT | LIMITED | NOT VALIDATED | NOT RELIABLE | n/a
+    (tools / no rating / wording the vocabulary cannot place). Matched on the *head* of the rating
+    so a two-sided rating resolves to the clause the card leads with, and unplaceable wording falls
+    back to n/a — never a chip truncated mid-word. `rating_note` carries the full rating text when
+    it says more than the short badge."""
+    val = validation or {}
+    rating = val.get("rating")
+    # no rating (tools) or an explicitly n/a validation -> head is "" and falls through to n/a
+    head = "" if str(val.get("status") or "").lower() == "n/a" else _rating_head(rating)
+    if "NOT RELIABLE" in head or "UNRELIABLE" in head:
+        short = "NOT RELIABLE"
+    elif "NOT VALIDATED" in head or "NOT FIT" in head:
+        short = "NOT VALIDATED"
+    elif "LIMITED" in head or "CONDITION" in head:
+        short = "LIMITED"
+    elif head.startswith(("FIT", "RELIABLE", "APPROVED")):
+        short = "FIT"
+    else:
+        short = "n/a"
+    note = rating if rating and len(str(rating)) > len(short) else None
+    return short, note
+
+def _status_note(status_text, kind):
+    """The card's free-text `status` minus the `status_kind` word, when the former says more —
+    e.g. 'retired to heuristic' (retired) -> 'to heuristic'; 'production (private)' -> 'private'."""
+    s = " ".join(str(status_text or "").split())
+    if not s or not kind or len(s) <= len(kind):
+        return None
+    out = re.sub(re.escape(kind), "", s, flags=re.I).strip(" -–—:;,·")
+    if out.startswith("(") and out.endswith(")"):
+        out = out[1:-1].strip()
+    return out or None
+
 def build_summary(card, outputs):
     """`summary` (schema v2): the at-a-glance row for the model inventory. Pass-through of
     card.summary, with a fallback derived from card.development for every missing field;
@@ -127,6 +210,10 @@ def build_summary(card, outputs):
     if not s.get("method"): s["method"] = _clause(dev.get("methodology"))
     if not s.get("inputs"): s["inputs"] = _clause(dev.get("data_inputs"))
     if not s.get("output"): s["output"] = _sentence(dev.get("use"))
+    # schema v3.1 (§E): compact inventory-row fields, card-authored first, engine fallback second
+    if not s.get("method_name"): s["method_name"] = _method_name_fallback(s.get("method"))
+    if not s.get("inputs_short"): s["inputs_short"] = _wordcap(s.get("inputs"), 48)
+    if not s.get("output_short"): s["output_short"] = _wordcap(s.get("output"), 48)
     if not s.get("universe"): s["universe"] = ""
     if not s.get("horizon"): s["horizon"] = ""
     if not s.get("used_for"): s["used_for"] = []
@@ -134,10 +221,14 @@ def build_summary(card, outputs):
     if not s.get("perf"):
         h = ((dev.get("performance") or {}).get("headline")) or []
         s["perf"] = [list(p)[:2] for p in h[:3] if isinstance(p, (list, tuple)) and len(p) >= 2]
+    # schema v3.1 (§D): governance chip vocabulary — always engine-derived, never authored
+    s["rating_short"], s["rating_note"] = _rating_short(card.get("validation"))
+    s["status_note"] = _status_note(card.get("status"), status_kind(card.get("status")))
     recs = ((outputs or {}).get("recommendations")) or []
     s["top_picks"] = [{"symbol": r.get("symbol"), "rank": r.get("rank"), "thesis": r.get("thesis", "")}
                       for r in recs[:3] if r.get("symbol")]
     s["as_of_picks"] = (outputs or {}).get("as_of")
+    s["surface"] = s.get("surface") if isinstance(s.get("surface"), dict) else {}   # v3.1: {tab, face} = where it runs
     return s
 
 # ---------------- verdict-first summaries (schema v2, items 1 + 2) ----------------
@@ -464,26 +555,46 @@ def track_picks(picks, start):
     return rows
 
 # ---------------- outputs ----------------
+def _read_table(src):
+    """outputs.source is a CSV, or (schema v3) an exporter-written outputs.json: either a list of
+    row objects or {"as_of": "YYYY-MM-DD", "rows": [...]} — the dict form's other keys are meta."""
+    if src.lower().endswith(".json"):
+        d = json.load(open(src))
+        rows = d.get("rows") if isinstance(d, dict) else d
+        return pd.DataFrame(rows or []), (d if isinstance(d, dict) else {})
+    return pd.read_csv(src), {}
+
 def build_outputs(root, cfg):
-    if not (cfg or {}).get("source"): return None, []      # a model need not publish an output table
-    src = os.path.join(root, cfg["source"]); rank_col = cfg["ranking_column"]
+    """Returns (outputs, picks, note). `note` is the reason outputs is None — it becomes the
+    entry's `outputs_status: "empty"` explanation (schema v3), never a silent blank."""
+    if not (cfg or {}).get("source"): return None, [], "card declares no outputs source"
+    src = os.path.join(root, cfg["source"]); rank_col = cfg.get("ranking_column")
     if not os.path.exists(src):
         src = os.path.join(root, cfg.get("fallback", "")); rank_col = cfg.get("fallback_ranking_column", rank_col)
-    if not os.path.exists(src): return None, []
-    df = pd.read_csv(src)
-    if rank_col not in df.columns: return None, []
+    if not os.path.exists(src): return None, [], f"outputs source not found: {cfg['source']}"
+    try: df, meta = _read_table(src)
+    except Exception as e: return None, [], f"outputs source could not be read ({os.path.basename(src)}): {e}"
+    if df.empty: return None, [], f"outputs source has no rows: {os.path.basename(src)}"
+    if not rank_col: return None, [], "outputs.ranking_column is not declared on the card"
+    if rank_col not in df.columns: return None, [], f"ranking_column {rank_col!r} is not a column of {os.path.basename(src)}"
+    if "symbol" not in df.columns: return None, [], f"outputs source has no `symbol` column: {os.path.basename(src)}"
+    df = df[pd.to_numeric(df[rank_col], errors="coerce").notna()].copy()
+    df[rank_col] = pd.to_numeric(df[rank_col])
+    if df.empty: return None, [], f"ranking_column {rank_col!r} has no numeric values"
     df = df.sort_values(rank_col, ascending=False).reset_index(drop=True)
     df["rank"] = np.arange(1, len(df) + 1)
     df["score"] = df[rank_col]
     scol = cfg.get("screen_column"); tcol = cfg.get("thesis_column")
     df["screen"] = df[scol].astype(bool) if scol in df.columns else False
-    if tcol in df.columns: df["thesis"] = df[tcol].fillna("")
-    else:
-        df["thesis"] = df.apply(lambda r: f"{abs(r.get('px_ath', 0))*100:.0f}% below ATH, "
-                                          f"{r.get('rvol_12m', 0)*100:.0f}% ann. vol", axis=1)
+    if tcol in df.columns: df["thesis"] = df[tcol].fillna("").astype(str)
+    elif "px_ath" in df.columns and "rvol_12m" in df.columns:     # moonshot-style columns only
+        df["thesis"] = df.apply(lambda r: f"{abs(r.get('px_ath', 0) or 0)*100:.0f}% below ATH, "
+                                          f"{(r.get('rvol_12m', 0) or 0)*100:.0f}% ann. vol", axis=1)
+    else: df["thesis"] = ""                                        # never invented
     if "dvol_m" not in df.columns and "log_dv" in df.columns: df["dvol_m"] = np.exp(df.log_dv) / 1e6
     if "mcap_b" not in df.columns and "mcap" in df.columns: df["mcap_b"] = pd.to_numeric(df.mcap, errors="coerce") / 1e9
-    keys = [c["key"] for c in cfg["columns"]]
+    cols_cfg = [c for c in (cfg.get("columns") or DEFAULT_OUT_COLS) if isinstance(c, dict) and c.get("key")]
+    keys = [c["key"] for c in cols_cfg]
     def clean(v):
         if isinstance(v, (np.floating, float)) and np.isnan(v): return None
         if isinstance(v, (np.integer,)): return int(v)
@@ -496,7 +607,7 @@ def build_outputs(root, cfg):
         df["rank6"] = df.s50_6m_raw.rank(ascending=False, method="first").astype(int)
     # column set for the full scored universe: card-declared (outputs.full_columns), falling back
     # to the recommendation columns so a model that declares none still renders a table
-    declared = cfg.get("full_columns") or cfg.get("columns")
+    declared = cfg.get("full_columns") or cols_cfg
     full_cols = [c for c in declared if c.get("key") in df.columns]
     recs = (df[df.screen] if df.screen.any() else df.head(cfg.get("top_n", 40))).copy()
     # core basket = the validated basket size (precision@K was measured at K=20): first K screened by score
@@ -510,6 +621,7 @@ def build_outputs(root, cfg):
         d = load_json(os.path.join(root, f))
         if d and d.get(st.get("key", "score_date")):
             stamp = d[st.get("key", "score_date")]; break
+    if not stamp: stamp = meta.get("as_of") or (str(df["as_of"].dropna().max())[:10] if "as_of" in df.columns and df["as_of"].notna().any() else None)
     picks = [{"symbol": r.symbol, "rank": int(r["rank"]), "score": clean(r.score), "thesis": r.thesis,
               "basket": bool(r.basket), "name": r.get("name"), "sector": r.get("sector"),
               "dvol_m": clean(r.get("dvol_m")), "mcap_b": clean(r.get("mcap_b"))}
@@ -518,10 +630,110 @@ def build_outputs(root, cfg):
     # the whole scored universe stays on GitHub (owner decision 2026-09-02): the site shows picks only
     full_url = cfg.get("full_url")
     return {"as_of": stamp, "universe_scored": int(len(df)), "ranking_column": rank_col,
-            "columns": cfg["columns"] + [{"key": "basket", "label": "Basket"}],
+            "columns": cols_cfg + [{"key": "basket", "label": "Basket"}],
             "recommendations": to_rows(recs, rec_keys), "basket_k": K, "n_basket": int(recs.basket.sum()),
             "full_url": full_url, "full_columns": full_cols,
-            "n_screened": int(df.screen.sum()), "rows": to_rows(recs, rec_keys)}, picks
+            "n_screened": int(df.screen.sum()), "rows": to_rows(recs, rec_keys)}, picks, None
+
+# ---------------- schema v3: classification + frequency ----------------
+"""Model vs tool. The test (policy.json `classification_test`, MODEL_TIERING_POLICY.md §0) is
+three questions in order — T1 estimates an unknown, T2 applies theory/fitted parameters that
+could be wrong, T3 changes a decision; the first "no" makes the entry a tool. The card may state
+the class outright; when it does not, the engine derives it from the tests, and when it states
+neither, from the id prefix (M-/T-). An owner `override` always wins and is recorded as such."""
+CLASS_TESTS = ("estimates_unknown", "theory_assumptions", "decision_use")
+SUBTYPE_LABEL = {"ml": "ML/Stat", "structural": "Structural", "rule": "Rule",
+                 "calculator": "Calculator", "data": "Data", "report": "Report"}
+MODEL_SUBTYPES = ("ml", "structural", "rule"); TOOL_SUBTYPES = ("calculator", "data", "report")
+RETRAIN_BY_MONTHS = {1: "monthly", 3: "quarterly", 6: "semi-annual", 12: "annual"}
+RETRAIN_ABBR = {"monthly": "M", "quarterly": "Q", "semi-annual": "6m", "annual": "A"}
+DEFAULT_OUT_COLS = [{"key": "symbol", "label": "Symbol"}, {"key": "rank", "label": "#"},
+                    {"key": "score", "label": "Score"}]
+
+def build_classification(card):
+    c = dict(card.get("classification") or {})
+    derived = []
+    tests = dict(c.get("tests") or {})
+    for k in ("complex",) + CLASS_TESTS + ("fitted_to_data",): tests.setdefault(k, None)
+    known = [tests.get(k) for k in CLASS_TESTS]
+    test_class = None if any(v is None for v in known) else ("model" if all(bool(v) for v in known) else "tool")
+    if tests.get("complex") is False: test_class = "tool"       # T0 (SR 26-2): not complex ⇒ not a model
+    declared = c.get("class") if c.get("class") in ("model", "tool") else None
+    cid = str(card.get("id") or "")
+    base = declared or test_class or ("tool" if cid.startswith("T-") else "model")
+    if not declared: derived.append("class")
+    ov = c.get("override") if isinstance(c.get("override"), dict) else None
+    applied = bool(ov and ov.get("class") in ("model", "tool"))
+    eff = ov["class"] if applied else base
+    sub = c.get("subtype")
+    if sub not in SUBTYPE_LABEL:
+        # silent card: a model whose own methodology names a fitted method is ML/Stat, else structural
+        blob = " ".join(str(x or "") for x in ((card.get("development") or {}).get("methodology"),
+                                               (card.get("summary") or {}).get("method"))).lower()
+        ml = bool(re.search(r"random ?forest|gradient.?boost|xgboost|lightgbm|catboost|classifier|neural|"
+                            r"machine.?learning|logistic|regression|ensemble|bayes", blob))
+        sub = ("ml" if ml else "structural") if eff == "model" else "calculator"; derived.append("subtype")
+    c.update({"class": eff, "subtype": sub, "tests": tests, "rationale": c.get("rationale") or "",
+              "feeds": list(c.get("feeds") or []), "review_as_model": bool(c.get("review_as_model")),
+              "override": ov, "declared_class": declared, "test_class": test_class,
+              "effective_class": eff, "override_applied": applied, "derived": derived})
+    return c
+
+def build_frequency(card, cls, cad):
+    """Pass-through of card.frequency; retrain / revalidation / monitoring derived from the tier
+    cadence when absent. `scoring` is never invented — an empty string means the card is silent."""
+    f = dict(card.get("frequency") or {})
+    derived = []
+    fitted = bool((cls.get("tests") or {}).get("fitted_to_data"))
+    if not f.get("retrain"):
+        if cls["class"] == "tool" and not fitted: f["retrain"] = "n/a (no fitted parameters)"
+        else: f["retrain"] = RETRAIN_BY_MONTHS.get(cad["retrain_months"], f"every {cad['retrain_months']}m")
+        derived.append("retrain")
+    if not f.get("revalidation"): f["revalidation"] = f"{cad['revalidate_months']}m"; derived.append("revalidation")
+    if not f.get("monitoring"): f["monitoring"] = cad["monitor"]; derived.append("monitoring")
+    for k in ("scoring", "scoring_note", "data_refresh"):
+        if not f.get(k): f[k] = ""
+    f["derived"] = derived
+    return f
+
+def freq_label(f):
+    """Compact inventory string: "Daily · retrain Q", "Nightly · no retrain", "retrain M" (scoring unknown)."""
+    sc = str(f.get("scoring") or "").strip()
+    sc_lbl = ("No scoring" if sc.lower() == "n/a" else sc[:1].upper() + sc[1:]) if sc else ""
+    rt = str(f.get("retrain") or "").strip().lower()
+    rt_lbl = "no retrain" if (not rt or rt.startswith("n/a")) else f"retrain {RETRAIN_ABBR.get(rt, rt)}"
+    return " · ".join(p for p in (sc_lbl, rt_lbl) if p)
+
+def class_label(c):
+    return f"{str(c.get('class') or '').capitalize()} · {SUBTYPE_LABEL.get(c.get('subtype'), str(c.get('subtype') or '').capitalize())}"
+
+def registry_entries(reg):
+    """Explicit `models[]` entries plus every card matched by `include[]` globs (schema v3
+    auto-discovery: path = the card's directory, card = its basename, github = links.github).
+    An explicit entry wins on a duplicate id. Discovered cards are logged, never silent."""
+    entries = list(reg.get("models") or [])
+    seen = {e.get("id") for e in entries}
+    for pat in reg.get("include") or []:
+        for cp in sorted(glob.glob(os.path.expanduser(pat))):
+            card = load_json(cp)
+            if not isinstance(card, dict):
+                print(f"  [registry] include: unreadable card skipped: {cp}"); continue
+            cid = card.get("id")
+            if cid in seen:
+                print(f"  [registry] include: {cid} is registered explicitly — explicit entry wins ({os.path.basename(os.path.dirname(cp))})")
+                continue
+            entries.append({"id": cid, "path": os.path.dirname(cp), "card": os.path.basename(cp),
+                            "github": (card.get("links") or {}).get("github") or None, "discovered": True})
+            if cid: seen.add(cid)
+    disc = [str(e.get("id")) for e in entries if e.get("discovered")]
+    print(f"  [registry] {len(entries)} entries, {len(disc)} discovered via include: {', '.join(disc) or '—'}")
+    return entries
+
+def _id_key(m):
+    """Inventory order: M-### before T-###, numeric within a prefix, anything else last."""
+    s = str(m.get("id") or ""); pre = s[:2]
+    num = re.sub(r"\D", "", s[2:]) if pre in ("M-", "T-") else ""
+    return ({"M-": 0, "T-": 1}.get(pre, 2), int(num) if num else 10**9, s)
 
 # ---------------- per model ----------------
 def build_model(entry):
@@ -550,6 +762,15 @@ def build_model(entry):
                     "last_validation": lv, "next_validation": nv,
                     "overdue_retrain": bool(nr and pd.Timestamp(nr) < TODAY),
                     "overdue_validation": bool(nv and pd.Timestamp(nv) < TODAY)}
+    # schema v3: model vs tool, and how often it scores / retrains / is re-validated
+    cls = build_classification(card); m["classification"] = cls
+    m["frequency"] = build_frequency(card, cls, cad)
+    is_tool = cls["class"] == "tool"
+    m["policy_scope"] = ("model" if not is_tool else
+                         "tool_reviewed_as_model" if cls.get("review_as_model") else "tool")
+    m["card_source"] = {"discovered": bool(entry.get("discovered")), "dir": os.path.basename(root.rstrip("/"))}
+    m["status_kind"] = status_kind(m.get("status"))          # production | research | context-only | retired | other
+    m["components"] = list(card.get("components") or [])   # pass-through (composite entries, sub-engines)
     # features from SHAP artifact
     shap = (load_json(os.path.join(root, card["artifacts"]["shap"]), issues, "/artifacts/shap")
             if (card.get("artifacts") or {}).get("shap") else None)
@@ -633,13 +854,22 @@ def build_model(entry):
                 p["as_of"] = payload.get("as_of") if isinstance(payload, dict) else None
         m["panels"][pid] = p
     # outputs + history with forward performance
-    out, picks = build_outputs(root, card.get("outputs") or {})
+    out, picks, note = build_outputs(root, card.get("outputs") or {})
     m["outputs"] = out
+    m["outputs_status"] = "ok" if out else "empty"
+    m["outputs_note"] = card.get("outputs_note") or (None if out else "This entry publishes no ranked list.")
+    m["outputs_reason"] = note                    # engine's own reason (None when ok), for tooling
+    if not out and (card.get("outputs") or {}).get("source") and not any(i["path"] == "/outputs/source" for i in issues):
+        issues.append({"path": "/outputs", "severity": "warn", "msg": f"outputs declared but empty — {note}"})
     m["summary"] = build_summary(card, out)      # inventory row (schema v2) — card first, derived second
+    m["summary"]["class"] = cls["class"]; m["summary"]["class_label"] = class_label(cls)
+    m["summary"]["freq"] = freq_label(m["frequency"]); m["summary"]["outputs_status"] = m["outputs_status"]
+    m["summary"]["status_kind"] = m["status_kind"]
     hist_path = os.path.join(DATA, "model_outputs.json")
     hist = load_json(hist_path) or {}
-    hm = hist.setdefault(m["id"], [])
+    hm = hist.get(m["id"]) or []                  # no empty history rows for entries without outputs
     if out and out.get("as_of") and picks and not any(h["date"] == out["as_of"] for h in hm):
+        hist[m["id"]] = hm
         wide, _ = prices()
         i0 = wide.index.get_indexer([pd.Timestamp(out["as_of"])], method="pad")[0]
         for p in picks:  # persist entry price at snapshot so tracking never drifts with panel edits
@@ -667,7 +897,7 @@ def build_model(entry):
         excursions([r for r in rows if r.get("basket")], h.get("forward_basket"))
         h["basket_picks"] = bsyms
     if not SCRATCH:                     # a scratch/dry run never touches the persisted history
-        json.dump(hist, open(hist_path, "w"), indent=0)
+        json.dump(_nan_safe(hist), open(hist_path, "w"), indent=0)
     m["outputs_history"] = sorted([{k: v for k, v in h.items() if k != "picks"} | {"picks": [p["symbol"] if isinstance(p, dict) else p for p in h["picks"]]} for h in hm],
                                   key=lambda h: h["date"], reverse=True)
     m["tracking"] = sorted(tracking, key=lambda r: (r["vintage"], -r["ret_now"]), reverse=True)
@@ -675,10 +905,24 @@ def build_model(entry):
     m["development"]["summary"] = build_dev_summary(card, m, root)
     m["validation"]["summary"] = build_val_summary(card, m)
     m["verdict_strip"] = make_verdict_strip(m)
+    val_na = str(m["validation"].get("status") or "").lower() == "n/a"
+    if is_tool and val_na:
+        # a tool is reviewed, not validated: no rating, no open-High arithmetic, no retrain clock
+        m["validation"]["summary"]["status"] = "n/a"
+        if not m["validation"]["summary"].get("verdict"):
+            m["validation"]["summary"]["verdict"] = _sentence(m["validation"].get("note")) or "Validation not applicable — tool."
+        bits = [class_label(cls), "validation n/a"]
+        if cls.get("review_as_model"): bits.append("reviewed as a model")
+        if cls.get("feeds"): bits.append("feeds " + ", ".join(str(x) for x in cls["feeds"]))
+        s = " · ".join(bits); m["verdict_strip"] = s if len(s) <= 160 else s[:159] + "…"
     panel = m.get("monitoring_v2") if m.get("panels", {}).get("monitoring_v2", {}).get("status") == "ok" else None
     fill_outcome(panel, m)
     if TEST_BREACH: inject_breach(panel, m)
     trig = eval_triggers(m, panel, (m.get("panels") or {}).get("monitoring_v2", {}).get("status"))
+    if m["policy_scope"] == "tool":
+        for t in trig:                            # graceful: policy triggers are for models (and DQM tools)
+            if t["state"] == "not_measurable":
+                t["note"] = "not applicable — tool (classification.class = tool, review_as_model = false)"
     if isinstance(panel, dict): panel["triggers"] = trig    # contracted home: monitoring_v2.triggers
     m["triggers"] = trig                                    # mirror, so a panel-less model still reports
     m["alerts"] = alerts_for(m, trig)
@@ -707,16 +951,23 @@ def main():
         print("--test-breach needs a scratch output path: engine_models.py --test-breach /tmp/feed.json",
               file=sys.stderr)
         return 2
-    models = [x for x in (build_model(e) for e in REG["models"]) if x]
+    entries = registry_entries(REG)
+    models = sorted([x for x in (build_model(e) for e in entries) if x], key=_id_key)   # M- before T-
     # as_of = last settled session in the price panel (not the run date) so the freshness
     # badge ages this tab like every other tab
     try: as_of = prices()[0].index.max().date().isoformat()
     except Exception: as_of = TODAY.date().isoformat()
     alerts = [a for m in models for a in m.get("alerts", [])]
+    # v3.1: owner decision queue (pipeline/decisions.json) — open governance calls surfaced by validations
+    try: decisions = (json.load(open(os.path.join(HERE, "decisions.json"))) or {}).get("items") or []
+    except Exception as e: decisions = []; print(f"  [decisions] not loaded: {e}")
+    for m in models:
+        m["decisions_open"] = sum(1 for d in decisions if d.get("model_id") == m["id"] and d.get("status") == "open")
     issues = sum(len(m.get("card_issues") or []) for m in models)
     feed = {"schema_version": SCHEMA_VERSION,
             "as_of": as_of, "run_date": TODAY.date().isoformat(), "policy": POLICY, "models": models,
             "alerts": sorted(alerts, key=lambda a: (a["severity"] != "red", a["model_id"], a["trigger_id"])),
+            "decisions": decisions,
             "summary": {"n_models": len(models),
                         "by_status": pd.Series([m["status"] for m in models]).value_counts().to_dict(),
                         "by_tier": pd.Series([m["tier"] for m in models]).value_counts().to_dict(),
@@ -725,15 +976,26 @@ def main():
                         "alerts_by_severity": {s: sum(a["severity"] == s for a in alerts) for s in ("red", "amber")},
                         "card_issues": issues,
                         "card_errors": sum(m.get("card_issue_counts", {}).get("error", 0) for m in models)}}
+    # schema v3: model/tool split. `meta.counts` is the contracted home; `summary` mirrors it so
+    # every v2 reader keeps working.
+    n_models = sum(m["classification"]["class"] == "model" for m in models)
+    feed["summary"].update({"models": n_models, "tools": len(models) - n_models,
+                            "by_class_label": pd.Series([m["summary"].get("class_label") for m in models]).value_counts().to_dict(),
+                            "by_status_kind": pd.Series([m.get("status_kind") for m in models]).value_counts().to_dict(),
+                            "outputs_empty": sum(m.get("outputs_status") == "empty" for m in models),
+                            "open_decisions": sum(1 for x in decisions if x.get("status") == "open")})
+    feed["meta"] = {"schema_version": SCHEMA_VERSION, "counts": dict(feed["summary"]),
+                    "registry": {"explicit": sum(not e.get("discovered") for e in entries),
+                                 "discovered": sum(bool(e.get("discovered")) for e in entries)}}
     # models.json belongs to the Model Lab tab — this feed is only ever mrm_models.json
     dest = OUT_PATH or os.path.join(WEB, "mrm_models.json")
     os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
     os.makedirs(WEB, exist_ok=True)
-    json.dump(feed, open(dest, "w"), indent=0, default=str)
-    print(f"{os.path.basename(dest)}: {len(models)} models; "
+    json.dump(_nan_safe(feed), open(dest, "w"), indent=0, default=str)
+    print(f"{os.path.basename(dest)}: {len(models)} entries ({n_models} models, {len(models) - n_models} tools); "
           f"alerts {feed['summary']['alerts_by_severity']}; card issues {issues}; " + "; ".join(
-        f"{m['id']} {m['name']} tier {m['tier']} v{m['version']} outputs={'ok' if m['outputs'] else 'none'} "
-        f"hist={len(m['outputs_history'])}" for m in models))
+        f"{m['id']} {m['name']} [{m['summary'].get('class_label')}] tier {m['tier']} v{m['version']} "
+        f"outputs={m['outputs_status']} hist={len(m['outputs_history'])}" for m in models))
 
 if __name__ == "__main__":
     sys.exit(main() or 0)

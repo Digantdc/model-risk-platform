@@ -1,0 +1,100 @@
+{
+ "version": "1.0",
+ "note": "Owner decision queue — open governance calls surfaced by validations and reviews. Rendered at #mrm/decisions; per-model counts as decisions_open.",
+ "items": [
+  {
+   "id": "D-001",
+   "model_id": "M-002",
+   "title": "Capital reverse-DCF materiality: High (Tier 1) or Medium (Tier 2)?",
+   "question": "The written policy returns High because M-002 feeds M-003 and informs the 70% value sleeve, which puts it in Tier 1 (monthly monitoring, 6-month revalidation). The counter-reading is Medium: every position is human-reviewed, nothing is auto-sized, equity positions are reversible.",
+   "options": [
+    "Keep High → Tier 1 as the policy reads",
+    "Add a 'structural, no fitted parameters' discount to the policy → Medium, Tier 2",
+    "Override on the card only"
+   ],
+   "recommendation": "Amend the policy with the structural discount so deterministic engines are not tiered like ML models, then M-002 lands in Tier 2.",
+   "status": "open",
+   "opened": "2026-09-03",
+   "decided": null,
+   "decision": null
+  },
+  {
+   "id": "D-002",
+   "model_id": "T-001",
+   "title": "Fundamentals pipeline: flag review_as_model (feeds three models)?",
+   "question": "PRA SS1/23 treats a deterministic method that feeds material models as a DQM needing lightweight controls. T-001 feeds M-002, M-003 and M-011 but is currently an unflagged data tool.",
+   "options": [
+    "Flag review_as_model = true (tiered like a model, correctness review on cadence)",
+    "Keep as plain data tool; rely on qa_checks.py"
+   ],
+   "recommendation": "Flag it; the QA report already exists, so the cost is a dated correctness review, not new work.",
+   "status": "open",
+   "opened": "2026-09-03",
+   "decided": null,
+   "decision": null
+  },
+  {
+   "id": "D-003",
+   "model_id": "T-005",
+   "title": "Options chain pipeline: sampled OI is a hard gate in M-004/M-005",
+   "question": "Open interest is present on 127 of 4,021 rows because OI books are sampled, yet an OI threshold gates tags (<5,000) and picks (≥5,000). Either the gate is mostly inert or it excludes names for a data reason.",
+   "options": [
+    "Flag T-005 review_as_model and measure how often the gate binds",
+    "Replace the OI gate with a spread/volume liquidity gate in M-004/M-005",
+    "Leave as is"
+   ],
+   "recommendation": "Measure how often the OI gate binds first; if it binds on fewer than 5% of names, replace it with the spread gate.",
+   "status": "open",
+   "opened": "2026-09-03",
+   "decided": null,
+   "decision": null
+  },
+  {
+   "id": "D-004",
+   "model_id": "M-006",
+   "title": "Option lenses: engine re-fits HAR-RV every run, only the frozen fit was validated",
+   "question": "The validated coefficients are the frozen 2021-08→2024-08 set (10.132 / 0.033 / 0.094 / 0.589) but engine_option_lenses.py refits pooled OLS on every run (latest 7.48 / 0.121 / 0.125 / 0.543). The shipped forecaster has never been tested in the form it ships.",
+   "options": [
+    "Freeze the validated coefficients in the engine",
+    "Re-validate the rolling refit on the chronological split and accept it",
+    "Keep refitting and downgrade M-006 to research"
+   ],
+   "recommendation": "Freeze the validated coefficients now; schedule the rolling-refit validation as the next M-006 experiment.",
+   "status": "open",
+   "opened": "2026-09-03",
+   "decided": null,
+   "decision": null
+  },
+  {
+   "id": "D-005",
+   "model_id": "T-006",
+   "title": "Options tag audit is a month behind its input",
+   "question": "options_audit.json is as_of 2026-07-31 while iv_history.parquet runs to 2026-09-01. Cards quote the published audit.",
+   "options": [
+    "Re-run engine_options_audit.py in the next options session and refresh the cards",
+    "Leave until the next scheduled re-audit"
+   ],
+   "recommendation": "Re-run now; it is a single detached job and every options card cites it.",
+   "status": "open",
+   "opened": "2026-09-03",
+   "decided": null,
+   "decision": null
+  },
+  {
+   "id": "D-006",
+   "model_id": "T-011",
+   "title": "FX board: the Trend chip carries a backtested fade signal",
+   "question": "The board is registered as a tool·calculator, but its Trend chip is a disclosed, backtested fade signal (t = −6.9), which under rule (b) is a fitted rule model.",
+   "options": [
+    "Reclassify T-011 as Model · Rule (new M- id)",
+    "Split: keep the board a tool and register the Trend chip as its own rule model",
+    "Keep as tool with the signal noted"
+   ],
+   "recommendation": "Split; the board is a calculator, the chip is the model.",
+   "status": "open",
+   "opened": "2026-09-03",
+   "decided": null,
+   "decision": null
+  }
+ ]
+}

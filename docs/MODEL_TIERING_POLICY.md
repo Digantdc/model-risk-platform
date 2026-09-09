@@ -1,9 +1,46 @@
-# Model Tiering & Lifecycle Policy — personal trading-model platform (v1.0, 2026-09-01)
+# Model Tiering & Lifecycle Policy — personal trading-model platform (v1.1, 2026-09-03)
 
 Aligned to SR 26-2 (Federal Reserve, Apr 2026, successor to SR 11-7): validation and review
 intensity scale with **materiality** and **complexity**; cadence is risk-driven rather than a
 fixed annual clock; complex/ML models get explicit monitoring triggers. Scaled to a personal
 book: "materiality" means capital and decision criticality for the owner, not regulatory capital.
+Citation status: SR 26-2 (Fed/OCC/FDIC, 17 Apr 2026) is recorded with sources in
+`docs/MODEL_VS_TOOL_AND_REGULATIONS.md`; final verification before deploy is open (see
+`policy.json → regulation_verification_note`). The jurisdiction table lives in `policy.json → regulations[]`.
+
+## 0. Model vs tool — what belongs in this inventory (v1.1, 2026-09-03)
+Everything model-like on the dashboard is registered here, models **and** tools: the inventory
+exists to be complete. The class decides the treatment, not the membership. Machine-readable
+form: `pipeline/policy.json → classification_test`; the card records it in `classification`.
+
+**Decision test — in order; the first "no" makes the entry a tool.**
+| | Test | Question |
+|---|---|---|
+| T0 | `complex` | complex — not simple arithmetic, a spreadsheet lookup or a fixed deterministic rule (SR 26-2 definition, Fed/OCC/FDIC 17 Apr 2026, supersedes SR 11-7) |
+| T1 | `estimates_unknown` | output is an estimate/prediction of an unknown or uncertain quantity (future return, probability, unobservable fair value / implied parameter), not a restatement of inputs |
+| T2 | `theory_assumptions` | applies statistical/economic/financial/mathematical theory with assumptions or fitted parameters that could be wrong (simplifies reality). Any data-fitted component (ML, regression, calibration, thresholds tuned on a backtest) ⇒ T2 = yes and `fitted_to_data` = yes |
+| T3 | `decision_use` | output changes a decision (screen membership, rank, size, entry/exit, hedge) |
+
+Rules: **(a)** classify the *estimation step*, not the arithmetic wrapper — BSM and WACC are tools
+when the vol / beta they consume is an input; a fitted vol forecast feeding them is the model.
+**(b)** data-tuned thresholds are fitted parameters, so a backtested screen is a **rule model**.
+**(c)** materiality override (DQM, PRA SS1/23): a tool that feeds a model's inputs, sizes
+positions or moves capital carries `review_as_model: true` and is tiered, validated and monitored
+like a model while keeping its `T-` id. The owner may overrule the test (`classification.override`
+= who / when / why); the engine applies it and keeps the test outcome visible beside it.
+
+Subtypes — model: `ml` (ML/Stat: RF, GBM, OLS/logistic, empirical-Bayes fits) · `structural`
+(theory maths with embedded assumptions: DCF fade path, DDM, BSM, EVA) · `rule` (threshold signal
+validated/tuned on data). Tool: `calculator` (deterministic formula on known inputs; assumptions
+are explicit inputs — WACC, ratios, PSI) · `data` (pipeline/dedupe/ETL) · `report` (aggregation,
+leaderboard, dashboard face).
+
+**Treatment.** Models: tiered (§3), validated, monitored and retrained on the tier clock (§4).
+Tools: registered, reviewed (inputs, formula, reconciliation to a reference) on the tier's
+re-validation clock, not validated — the card says `validation: {"status": "n/a", "note": …}` —
+and never retrained unless a parameter is fitted. IDs: models `M-###`, tools `T-###`, one
+inventory, models listed first. Reasoning and worked examples: `docs/MODEL_VS_TOOL_AND_REGULATIONS.md`.
+
 
 ## 1. Materiality rating
 | Rating | Criteria (any one qualifies) |
@@ -51,8 +88,8 @@ enter production without a validation rating of at least RELIABLE WITH CONDITION
 High conditions assigned an owner and due date.
 
 ## 6. Identifiers and versioning
-Model ID `M-###` (registry sequence, never reused); asset-class/category are attributes, not
-part of the ID. Versions `v1, v2, …` = any change to data, features, label, protocol, or
+Model ID `M-###`, tool ID `T-###` (one registry sequence each, never reused; class per §0);
+asset-class/category are attributes, not part of the ID. Versions `v1, v2, …` = any change to data, features, label, protocol, or
 retrain cutoff; each version records its metrics, cutoff and validation status. Model card =
 `MODEL_CARD.json` in the model's repo (single source of truth for the platform).
 

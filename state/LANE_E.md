@@ -1,28 +1,16 @@
-# LANE E — model summary table (BUILD, localhost only) · done 2026-09-02
-
+# LANE E — engine / schema / policy / validator / registry include / exporter runner (wave 2, 2026-09-03)
+Wave-1 (summary table, 2026-09-02) superseded. Spec: MODEL_HUB_STATE.md. All localhost; nothing deployed.
 DONE
-- growth-model/MODEL_CARD.json: top-level `summary` (region/scope/problem/method/inputs/
-  output/horizon/universe/used_for/perf) beside `asset_class`; all strings from the card's
-  own development text, every length cap respected. Commit 0a1caed (main, not pushed).
-- model-risk-platform/pipeline/engine_models.py: +`build_summary(card, outputs)` +
-  `derive_region`/`derive_scope`/`_sentence`/`_clause`, `re` import, one call in build_model.
-  MODELS_SCHEMA.md: "summary (v2)" section + fallback table + UI contract. Commit d46d48d.
-- sp500-dashboard (no git): web/app.js 1,029,170→1,040,680 B (+144 lines, 24 hunks, ALL inside
-  the MODELS TAB block 12399-13693) — MRM_INV_DEFS/MRM_COL_KEYS/MRM_COL_SETS replace
-  MRM_INV_COLS, mrmRegionChips/mrmClamp/mrmOutputCell/mrmPickChips/mrmPerfChips, mrmSetCols,
-  region+used-for filters, search over problem/method/inputs/output, hash #mrm/inventory/<set>.
-  web/styles.css 137,327→140,413 B (one block after `.mrm-clip`). index.html app.js?v=310,
-  styles.css?v=138. `.deploy-hold` untouched; nothing deployed; models.json (Model Lab) not written.
-- Engine run OK: `mrm_models.json: 1 models; M-001 … tier 2 vv3 outputs=ok hist=1`;
-  models[0].summary.top_picks = EOSE(11)/BW(32)/SEDG(39), as_of_picks 2026-09-01.
-
-VERIFIED at http://127.0.0.1:8799/#mrm (1400×900, hard reload, zero console errors)
-- 3 pills; Overview 13 cols / table 1344px, no page overflow, rows 46px (2 lines); Governance
-  14 cols; All 25 cols / 2450px scrolls inside #table-wrap. Region chip 🇺🇸 US (hover
-  "US · single-country"), Problem/Method/Inputs/Output(+12m chip) clamped, picks hover = thesis,
-  perf 2 lines + "+1". Deep link .../governance, text sort, sort falls back to id when a set
-  hides the key, filters + search, compare bar, tier matrix, row→model page, back, sticky header
-  (100 cloned rows) all pass. Physical click on the EOSE chip → Companies, EOSE first row.
-
-LEFT: only M-001 is registered, so Region/Used-for each offer one value; the engine fallbacks
-are proven on a summary-stripped copy of the card, not yet on a real second model card.
+- engine_models.py schema v3 (SCHEMA_VERSION 3): classification/frequency pass-through + derivation (class: override > card > tests T0-T3 > id prefix; subtype default structural/calculator, `ml` when the card's methodology names a fitted method; retrain from tier or "n/a (no fitted parameters)"; revalidation "{n}m"; monitoring = tier; scoring never invented); summary.{class,class_label,freq,status_kind,outputs_status}; outputs_status/outputs_note/outputs_reason; policy_scope; components[]; card_source; status_kind; build_outputs reads CSV or exporter outputs.json ({as_of, rows}) and returns the reason when empty (also a card_issues warn when a declared source is empty); registry include[] globs (explicit wins on duplicate id, logged); inventory sorted M- before T-; feed meta.{schema_version,counts,registry}, summary gains models/tools/by_class_label/by_status_kind/outputs_empty; tools with validation n/a get an n/a verdict strip and "not applicable — tool" trigger notes (trigger_state stays ok).
+- validate_card.py: classification/frequency RECOMMENDED (warn); class/subtype vocab = error; declared-vs-tests disagreement = warn; override shape; tool validation {"status":"n/a","note"} accepted, production model n/a = error; outputs null w/o outputs_note = warn; id-prefix vs class = warn; status_kind() shared with the engine.
+- policy.json v1.1: classification_test (T0 complex + T1-T3 verbatim, rules a/b/c, subtypes, review_as_model DQM rule, override, ids, engine_defaults); regulations[] = 11 rows from docs/MODEL_VS_TOOL_AND_REGULATIONS.md §3 (urls from §5; Australia url null); regulations_row_shape; regulation_verification_note; changelog.
+- docs/MODEL_TIERING_POLICY.md v1.1: new §0 "Model vs tool — what belongs in this inventory" (test table, rules, subtypes, treatment, DQM override, ids), citation-status note under the intro, §6 T-### ids.
+- models_registry.json: "include": [sp500-dashboard/models/*/MODEL_CARD.json] (+ include_note). MODELS_SCHEMA.md: "## schema v3 (2026-09-03)" — feed/entry keys, card keys, validator rules, include, exporter contract, fallback table, commands.
+- NEW sp500-dashboard/pipeline/export_model_outputs.py (runs models/*/export_outputs.py, cwd = dashboard root, own process, logs failures, always exit 0; optional id args) + run_all.sh line 83 hook `|| true` immediately before engine_models.
+TESTS (scratch registry: M-001 explicit + include fixtures T-999 tool/no outputs, M-998 model/outputs.json, duplicate M-001 copy) → no traceback; order M-001, M-998, T-999; dup skipped "explicit entry wins"; T-999: outputs_status empty + card note, freq "Daily · no retrain", "Tool · Calculator", strip "Tool · Calculator · validation n/a · feeds M-998"; M-998: table + vintage from outputs.json; M-001 vs baseline feed: only new keys + 2 recommended-key warns, alerts unchanged {red 1, amber 2}. validate_card: T-999 0 err/4 warn, M-998 0/5, M-001 0/2. Exporter runner fixture: 1 ok / 1 failed → exit 0.
+NEW KEYS — entry: classification{class,subtype,tests,rationale,feeds,review_as_model,override,declared_class,test_class,effective_class,override_applied,derived}, frequency{scoring,scoring_note,data_refresh,retrain,revalidation,monitoring,derived}, status_kind, outputs_status, outputs_note, outputs_reason, policy_scope, components, card_source, summary.{class,class_label,freq,status_kind,outputs_status}, validation.summary.status (tools). Feed: meta.{schema_version,counts,registry}, summary.{models,tools,by_class_label,by_status_kind,outputs_empty}, policy.{classification_test,regulations,regulations_row_shape,regulation_verification_note}.
+OPEN
+- Live feed was written in scratch mode (`--out web/data/mrm_models.json`): vintages NOT persisted to data/model_outputs.json. Main session's "engine run" = plain `python3 pipeline/engine_models.py` once the card lanes finish (a mid-build persist would freeze today's half-built picks as immutable vintages).
+- growth-model MODEL_CARD.json has no classification/frequency block: M-001 derives (Model · ML/Stat via methodology keywords; retrain Q from tier; scoring "") and carries 2 warns until the block is added (not this lane's file).
+- Cards still landing while this ran; dirs without MODEL_CARD.json (e.g. M-005 with outputs.csv only) are not discovered until the card exists. Re-run to refresh.
+- Last run 2026-09-03 00:41: 5 entries (5 models, 0 tools), 4 discovered, card_issues 8 (4 errors): M-001 e0/w2, M-002 e0/w0, M-004 e0/w1, M-007 e1/w1, M-008 e3/w0

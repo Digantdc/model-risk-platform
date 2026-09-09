@@ -248,3 +248,122 @@ python3 pipeline/engine_models.py --registry /tmp/reg.json --out /tmp/feed.json
 
 `--out` (and therefore `--test-breach`) sets scratch mode: `data/model_outputs.json` is read but
 never rewritten.
+
+## schema v3 (2026-09-03) — models AND tools: classification, frequency, outputs_status, registry include, exporter contract
+
+`schema_version: 3` on the feed and on every entry. **Additive**: every v2 key keeps its shape, so a
+v2 reader keeps working. Spec/state: `MODEL_HUB_STATE.md`. Policy: `pipeline/policy.json` v1.1
+(`classification_test`, `regulations[]`); prose: `docs/MODEL_TIERING_POLICY.md` §0.
+
+### Feed level (new)
+
+| key | meaning |
+|---|---|
+| `meta.counts` | contracted home of the counts: every `summary` key plus `models`, `tools`, `by_class_label` (`{"Model · ML/Stat": n, "Tool · Calculator": k, …}`), `by_status_kind`, `outputs_empty`. `summary` mirrors the same keys so v2 readers keep working. |
+| `meta.registry` | `{explicit, discovered}` — entries that came from `models[]` vs from `include[]` globs |
+| `models[]` order | by id: `M-###` first, then `T-###`, numeric within a prefix |
+| `policy.classification_test` / `policy.regulations[]` | the decision test (T0-T3, rules, subtypes, DQM rule, ids) and the jurisdiction rows (row shape: `policy.regulations_row_shape`) for the policy view |
+
+### Entry level (new keys on every model and tool)
+
+| key | meaning |
+|---|---|
+| `classification` | `{class, subtype, tests{complex, estimates_unknown, theory_assumptions, decision_use, fitted_to_data}, rationale, feeds[], review_as_model, override, declared_class, test_class, effective_class, override_applied, derived[]}`. `class` **is** the effective class (override > card > tests > id prefix); `declared_class` / `test_class` keep any disagreement visible; `derived` lists what the engine filled (`"class"`, `"subtype"`). Unrecorded tests are `null`. |
+| `frequency` | `{scoring, scoring_note, data_refresh, retrain, revalidation, monitoring, derived[]}`. `scoring` is **never invented** (`""` = the card is silent). `retrain` from the tier when absent (1→monthly, 3→quarterly, 6→semi-annual, 12→annual), except a tool without fitted parameters → `"n/a (no fitted parameters)"`; `revalidation` = `"{revalidate_months}m"`; `monitoring` = the tier's monitor line. |
+| `summary.class`, `summary.class_label` | `"model"` \| `"tool"`; label ∈ `Model · ML/Stat`, `Model · Structural`, `Model · Rule`, `Tool · Calculator`, `Tool · Data`, `Tool · Report` |
+| `summary.freq` | inventory string from scoring + retrain: `"Daily · retrain Q"`, `"Monthly · retrain M"`, `"Nightly · no retrain"`, `"retrain Q"` (scoring unknown). Abbreviations M / Q / 6m / A; `"no retrain"` when retrain is n/a. |
+| `status_kind`, `summary.status_kind` | free-text `status` → `production` \| `research` \| `context-only` \| `retired` \| `other` (colour key for the inventory) |
+| `outputs_status`, `summary.outputs_status` | `"ok"` (table built) or `"empty"` (`outputs: null` / absent, source file missing, no rows, ranking column absent or non-numeric, no `symbol` column) |
+| `outputs_note` | the card's `outputs_note` when present; else `"This entry publishes no ranked list."` when empty; `null` when ok without a note |
+| `outputs_reason` | the engine's reason for an empty table (`null` when ok) — tooling, not UI copy. A declared-but-empty source is also a `card_issues` warn. |
+| `policy_scope` | `"model"` · `"tool_reviewed_as_model"` · `"tool"` — whether triggers, cadence and validation apply. For `"tool"` every not-measurable trigger's `note` reads "not applicable — tool …"; `trigger_state` stays `"ok"` and `alerts` is `[]`. |
+| `components[]` | pass-through (sub-engines / composite parts) |
+| `card_source` | `{discovered: bool, dir}` — `dir` is the card directory's basename only (no local paths in the feed) |
+| `links` | passed through untouched (`github` filled from the registry only when absent). Cards may carry `dev_doc_md` / `validation_doc_md` as URLs relative to `web/`, e.g. `data/mrm_docs/M-002/DEVELOPMENT.md`. |
+| `validation.summary.status` | `"n/a"` on a tool whose card says so; its `verdict` is the card's `validation.note` |
+| `verdict_strip` (tools) | `"Tool · Calculator · validation n/a[ · reviewed as a model][ · feeds M-002, …]"` |
+
+### Card keys (schema v3)
+
+```jsonc
+"classification": {"class": "model|tool", "subtype": "ml|structural|rule|calculator|data|report",
+  "tests": {"complex": true, "estimates_unknown": true, "theory_assumptions": true, "decision_use": true, "fitted_to_data": true},
+  "rationale": "≤240 chars — which test passes/fails", "feeds": ["M-002"], "review_as_model": false,
+  "override": null},                       // or {"class": "model", "by": "owner", "date": "2026-09-03", "why": "…"}
+"frequency": {"scoring": "intraday|daily|nightly|weekly|monthly|quarterly|on-demand|n/a", "scoring_note": "06:15 SGT run_all.sh",
+  "data_refresh": "daily", "retrain": "monthly|quarterly|semi-annual|annual|n/a (…)", "revalidation": "12m", "monitoring": "…"},
+"validation": {"status": "n/a", "note": "how the tool is reviewed instead"},   // tools only (unless review_as_model)
+"outputs": null, "outputs_note": "why there is no ranked list",               // or an outputs block (next section)
+"components": ["engine_capital.py"],
+"links": {"github": null, "dev_doc_md": "data/mrm_docs/T-001/DEVELOPMENT.md", "validation_doc_md": "…"}
+```
+
+Validator (`validate_card.py`): `classification` and `frequency` are RECOMMENDED (warn when absent);
+class / subtype outside the vocabularies = error; declared class disagreeing with the tests = warn
+(record an override); override without class = error; a **production** model with
+`validation.status: "n/a"` = error (warn when not production); `outputs: null` without
+`outputs_note` = warn; id prefix not matching the class = warn.
+
+### Registry `include[]` (auto-discovery)
+
+`models_registry.json` → `"include": ["/…/sp500-dashboard/models/*/MODEL_CARD.json"]`. Every match is
+registered with `path` = the card's directory, `card` = its basename, `github` = `links.github` or
+null. An explicit `models[]` entry wins on a duplicate id (logged "explicit entry wins"). The run
+log lists every discovered id; `meta.registry` carries the counts.
+
+### Exporter contract — what `outputs.source` must contain
+
+`sp500-dashboard/pipeline/export_model_outputs.py` runs every `models/*/export_outputs.py`
+(cwd = the dashboard root, own process, must exit 0; a failure is logged and never aborts the run)
+immediately **before** `engine_models.py` in `run_all.sh`. Each exporter writes the file the
+card's `outputs.source` names, relative to the card directory: `outputs.json` (preferred) or
+`outputs.csv`.
+
+* **outputs.json** = `{"as_of": "YYYY-MM-DD", "rows": [ {…}, … ]}`. A bare list of rows is also
+  accepted (then `as_of` comes from `outputs.stamp` or an `as_of` column). A CSV is the same rows.
+* **Each row**: `symbol` (required — the dashboard symbol as it appears in `data/ohlcv.parquet`, so
+  forward tracking can price it; non-US symbols stay in the table but are not tracked), the
+  **ranking column** (numeric; rows with a non-numeric value are dropped), optionally the **screen
+  column** (bool — passed the production screen; recommendations = screened rows, else the top
+  `top_n`), the **thesis column** (one line of text; never invented when absent), `name`, `sector`,
+  and every key listed in `outputs.columns` / `full_columns`.
+* **Card block**: `"outputs": {"source": "outputs.json", "ranking_column": "score", "screen_column": "screen",
+  "thesis_column": "thesis", "top_n": 40, "basket_k": 20, "columns": [{"key","label","fmt"}, …],
+  "full_columns": […], "stamp": {"files": […], "key": "score_date"}, "full_url": "…"}`.
+  `ranking_column` is required (else `outputs_status: "empty"` with the reason); `columns` defaults
+  to symbol / rank / score; `basket_k` marks the first K screened rows as the core basket — set it
+  to the validated K, or to `top_n` when no basket was validated.
+* **`as_of` precedence**: `outputs.stamp` files → `as_of` in outputs.json → an `as_of` column →
+  `null` (then no vintage is persisted). The engine sorts by the ranking column descending, writes
+  `rank` / `score` / `screen` / `thesis` / `basket`, persists one vintage per `as_of` in
+  `data/model_outputs.json` (non-scratch runs only) and tracks forward performance from
+  `data/ohlcv.parquet`.
+* A card with no ranked list declares `"outputs": null` plus an `outputs_note`; the Outputs view
+  then says "empty" — never an invented list.
+
+### Fallback table (v3 additions)
+
+| card key | present | absent |
+|---|---|---|
+| `classification.class` | used (an override wins) | from the tests (T0-T3), else the id prefix; `derived` lists `"class"` |
+| `classification.subtype` | used | model: `ml` when the card's own methodology names a fitted method (random forest, boosting, classifier, regression, …), else `structural`; tool: `calculator`; `derived` lists `"subtype"` |
+| `frequency.scoring` | used | `""` — never invented; `summary.freq` shows the retrain part only |
+| `frequency.retrain` | used | tier cadence; tools without fitted parameters: `n/a (no fitted parameters)` |
+| `outputs` | table built when the source is readable | `outputs_status: "empty"` + `outputs_note` |
+| `validation` on a tool | rating etc. as for a model | `{"status": "n/a", "note"}` accepted; `verdict_strip` says so |
+
+### Commands (v3)
+
+```bash
+python3 pipeline/engine_models.py --registry R.json --out OUT.json     # include[] globs in R.json are honoured
+python3 "/Users/digant/Trading View/sp500-dashboard/pipeline/export_model_outputs.py" [ID …]   # run exporters (all, or only these ids)
+```
+
+## schema v3.1 (2026-09-03) — compact summary fields for the inventory row (additive, all optional)
+`summary.method_name` (≤32) · `inputs_short` / `output_short` (≤48), after `summary.output`; validator
+caps error only when present. Fallback: `method_name` = `method` cut at first `,` / ` — ` / `(`, word-
+capped to 32 (no ellipsis); `inputs_short` / `output_short` = the long field word-capped to 48 + `…`.
+Engine also always derives `summary.rating_short` (FIT / LIMITED / NOT VALIDATED / NOT RELIABLE / n/a,
+from `validation.rating`) + `rating_note` (full text when longer), and `status_note` (`status` minus the `status_kind` word, when longer).
+
+- v3.1 addendum (2026-09-03): `summary.surface` = {tab, face} (where the model runs; UI 'Group: Where it runs'); feed-level `decisions[]` from `pipeline/decisions.json` (owner decision queue, rows D-00n with model_id/title/question/options/recommendation/status/opened/decided/decision), `meta.counts.open_decisions`, per-entry `decisions_open`.
