@@ -37,8 +37,8 @@ EXTRACTS_DIR="<session extracts dir, local only>"
   DOC-E.txt (CRE stress-testing model review, 64KB) · DOC-F.txt (crypto TRS valuation validation, 24KB)
   DOC-G.txt (inflation bond pricing validation, 28KB) · DOC-H.txt (crypto exchange-option/corr valuation, 27KB)
 POLICY_PDF="<local docs folder>/MRM-policy.pdf" (use `pdftotext -layout`)
-TEMPLATES: /Users/digant/Downloads/Edge Lab Model Development Documentation.docx ,
-           /Users/digant/Downloads/Edge Lab Model Validation Report.docx (python-docx)
+TEMPLATES: <local docs folder>/Edge Lab Model Development Documentation.docx ,
+           <local docs folder>/Edge Lab Model Validation Report.docx (python-docx)
 Existing learnings (do not redo): growth-model/validation/best_practice.md,
   growth-model/results/validation_checklist.md, model-risk-platform/docs/MRM_GUIDANCE.md,
   model-risk-platform/docs/MODEL_TIERING_POLICY.md

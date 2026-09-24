@@ -33,6 +33,10 @@ Usage:
         path — proves the trigger→alert path end to end without touching the live feed.
     python3 pipeline/engine_models.py --registry R.json --out OUT.json
         run against a scratch registry/output, e.g. to dry-run a new or broken card.
+
+Paths: registry paths are relative to the projects root (the folder the repos are cloned beside).
+    MRM_PROJECTS_ROOT   that folder (default: the registry's `root`, ".." = the parent of this repo)
+    DASHBOARD_ROOT      the cockpit folder the feed is written into (default: <projects root>/<registry `dashboard`>)
 """
 import glob, json, os, re, sys
 from datetime import date, datetime
@@ -43,9 +47,6 @@ SCHEMA_VERSION = 3      # v3 (2026-09-03): classification / frequency / outputs_
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from validate_card import validate_card, status_kind      # noqa: E402  (needs HERE on the path first)
-# the dashboard this platform feeds (engine lives in the model-risk-platform repo)
-DASH = os.environ.get("DASHBOARD_ROOT", "/Users/digant/Trading View/sp500-dashboard")
-DATA = os.path.join(DASH, "data"); WEB = os.path.join(DASH, "web", "data")
 ARGS = sys.argv[1:]
 
 def _nan_safe(o):
@@ -59,6 +60,17 @@ def _nan_safe(o):
 def _arg(flag, default=None):
     return ARGS[ARGS.index(flag) + 1] if flag in ARGS and ARGS.index(flag) + 1 < len(ARGS) else default
 REG = json.load(open(_arg("--registry", os.path.join(HERE, "models_registry.json"))))
+# Registry paths (`models[].path`, `include[]`, `dashboard`) are relative to the PROJECTS ROOT: the
+# folder the model repos are cloned beside. $MRM_PROJECTS_ROOT wins; else the registry's `root`,
+# resolved against this repo's root (default ".." = the folder model-risk-platform sits in). Absolute
+# paths pass through unchanged, and a scratch --registry copy resolves exactly like the real one.
+PROJECTS_ROOT = os.path.abspath(os.path.expanduser(
+    os.environ.get("MRM_PROJECTS_ROOT") or os.path.join(os.path.dirname(HERE), REG.get("root") or "..")))
+def project_path(p):
+    return os.path.normpath(os.path.join(PROJECTS_ROOT, os.path.expanduser(str(p))))
+# the dashboard this platform feeds (engine lives in the model-risk-platform repo); $DASHBOARD_ROOT wins
+DASH = os.environ.get("DASHBOARD_ROOT") or project_path(REG.get("dashboard") or "sp500-dashboard")
+DATA = os.path.join(DASH, "data"); WEB = os.path.join(DASH, "web", "data")
 TEST_BREACH = "--test-breach" in ARGS or os.environ.get("MRM_TEST_BREACH") == "1"
 OUT_PATH = _arg("--out") or _arg("--test-breach")
 SCRATCH = bool(OUT_PATH)            # a run with an explicit --out never rewrites persisted state
@@ -711,10 +723,10 @@ def registry_entries(reg):
     """Explicit `models[]` entries plus every card matched by `include[]` globs (schema v3
     auto-discovery: path = the card's directory, card = its basename, github = links.github).
     An explicit entry wins on a duplicate id. Discovered cards are logged, never silent."""
-    entries = list(reg.get("models") or [])
+    entries = [dict(e, path=project_path(e["path"])) if e.get("path") else dict(e) for e in (reg.get("models") or [])]
     seen = {e.get("id") for e in entries}
     for pat in reg.get("include") or []:
-        for cp in sorted(glob.glob(os.path.expanduser(pat))):
+        for cp in sorted(glob.glob(project_path(pat))):
             card = load_json(cp)
             if not isinstance(card, dict):
                 print(f"  [registry] include: unreadable card skipped: {cp}"); continue
@@ -735,6 +747,27 @@ def _id_key(m):
     num = re.sub(r"\D", "", s[2:]) if pre in ("M-", "T-") else ""
     return ({"M-": 0, "T-": 1}.get(pre, 2), int(num) if num else 10**9, s)
 
+_GH_REPO = re.compile(r"^https://github\.com/[^/\s]+/[^/\s]+?/?$")
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+
+def own_repo_url(gh, entry):
+    """The GitHub repo root for an EXPLICITLY registered model repo (its card sits at the repo
+    root), else None. Discovered dashboard-native cards keep their site-relative links."""
+    if not gh or entry.get("discovered") or not _GH_REPO.match(str(gh)): return None
+    return str(gh).rstrip("/")
+
+def repo_links(links, repo):
+    """Relative link values in a model repo's card (`code/`, `docs/DEV.md`) are paths in that repo:
+    point them at GitHub (`/tree/main/` for a folder, `/blob/main/` for a file). URLs, free text
+    and absolute paths are left as they are; list values are mapped element-wise."""
+    def one(v):
+        if not isinstance(v, str) or not v.strip() or _SCHEME.match(v) or " " in v.strip() or os.path.isabs(v):
+            return v
+        rel = v.strip(); rel = rel[2:] if rel.startswith("./") else rel
+        return f"{repo}/{'tree' if rel.endswith('/') else 'blob'}/main/{rel.strip('/')}"
+    return {k: (v if k == "github" else [one(x) for x in v] if isinstance(v, list) else one(v))
+            for k, v in links.items()}
+
 # ---------------- per model ----------------
 def build_model(entry):
     root = entry["path"]; card = load_json(os.path.join(root, entry.get("card", "MODEL_CARD.json")))
@@ -750,7 +783,11 @@ def build_model(entry):
     m["development"] = dict(m.get("development") or {})
     m["validation"] = dict(m.get("validation") or {})
     m["versions"] = list(m.get("versions") or [])
-    m["links"] = dict(m.get("links") or {}); m["links"].setdefault("github", entry.get("github"))
+    m["links"] = dict(m.get("links") or {})
+    # registry fallback when the card's links.github is absent OR null (setdefault kept a null)
+    m["links"]["github"] = m["links"].get("github") or entry.get("github")
+    own_repo = own_repo_url(m["links"]["github"], entry)
+    if own_repo: m["links"] = repo_links(m["links"], own_repo)
     key = f"{(card.get('materiality') or {}).get('rating')}|{(card.get('complexity') or {}).get('rating')}"
     tier = POLICY["tier_matrix"].get(key, 3); cad = POLICY["cadence"][str(tier)]
     lr = card.get("cadence", {}).get("last_retrain"); lv = card.get("cadence", {}).get("last_validation")
@@ -855,6 +892,11 @@ def build_model(entry):
         m["panels"][pid] = p
     # outputs + history with forward performance
     out, picks, note = build_outputs(root, card.get("outputs") or {})
+    if out and own_repo and not out.get("full_url"):
+        # the whole scored universe lives in the model's repo: link the card's own source file there
+        # (without this the UI falls back to M-001's results/scores_today_v3.csv name — a dead link)
+        src = repo_links({"s": (card.get("outputs") or {}).get("source")}, own_repo)["s"]
+        if isinstance(src, str) and src.startswith("https://"): out["full_url"] = src
     m["outputs"] = out
     m["outputs_status"] = "ok" if out else "empty"
     m["outputs_note"] = card.get("outputs_note") or (None if out else "This entry publishes no ranked list.")

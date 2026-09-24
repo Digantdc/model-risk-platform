@@ -1,27 +1,31 @@
 {
  "policy_doc": "https://github.com/Digantdc/model-risk-platform/blob/main/docs/MODEL_TIERING_POLICY.md",
+ "root": "..",
+ "root_note": "Every path below is relative to the projects root: the folder the model repos are cloned beside. `root` is resolved against this repo's root, so '..' = the folder that holds model-risk-platform. $MRM_PROJECTS_ROOT overrides it; absolute paths still work. Each models[].path is the folder name the repo is cloned into (clone with that name, e.g. `git clone <github> growth-model`).",
+ "dashboard": "sp500-dashboard",
+ "dashboard_note": "Folder of the Trading Cockpit (GitHub Digantdc/trading-cockpit) that receives web/data/mrm_models.json; $DASHBOARD_ROOT overrides it.",
  "models": [
   {
    "id": "M-001",
-   "path": "/Users/digant/Trading View/growth-model",
+   "path": "growth-model",
    "github": "https://github.com/Digantdc/moonshot-odds-model",
    "card": "MODEL_CARD.json"
   },
   {
    "id": "M-021",
-   "path": "/Users/digant/Trading View/swing-odds-model",
-   "github": null,
+   "path": "swing-odds-model",
+   "github": "https://github.com/Digantdc/swing-target-odds-model",
    "card": "MODEL_CARD.json"
   },
   {
    "id": "M-022",
-   "path": "/Users/digant/Trading View/swing-excess-ranker",
-   "github": null,
+   "path": "swing-excess-ranker",
+   "github": "https://github.com/Digantdc/swing-excess-return-ranker",
    "card": "MODEL_CARD.json"
   }
  ],
  "include": [
-  "/Users/digant/Trading View/sp500-dashboard/models/*/MODEL_CARD.json"
+  "sp500-dashboard/models/*/MODEL_CARD.json"
  ],
  "include_note": "schema v3 auto-discovery: every card matched is registered with path = the card's directory, card = its basename, github = links.github; an explicit models[] entry wins on a duplicate id."
 }

@@ -1,2 +1,4 @@
 __pycache__/
 .DS_Store
+# local pre-edit snapshots (may carry machine-specific paths) stay out of git
+state/snapshots/*.pre-*

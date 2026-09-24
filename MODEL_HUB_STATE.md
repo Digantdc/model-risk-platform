@@ -58,7 +58,8 @@ IDs: models keep `M-###`; tools get `T-###`. Both live in the same inventory.
 `sp500-dashboard/models/<ID>/MODEL_CARD.json` + `DEVELOPMENT.md` + `VALIDATION.md`
  (+ `export_outputs.py` writing `outputs.json` from web/data when a ranked list exists).
 Registry: `model-risk-platform/pipeline/models_registry.json` gains
- `"include": ["/Users/digant/Trading View/sp500-dashboard/models/*/MODEL_CARD.json"]` (auto-discovery).
+ `"include": ["sp500-dashboard/models/*/MODEL_CARD.json"]` (auto-discovery; relative to `<project root>`,
+ the folder the repos are cloned beside, since 2026-09-24).
 Runner: `sp500-dashboard/pipeline/export_model_outputs.py` runs every `models/*/export_outputs.py`
  before engine_models in run_all.sh.
 

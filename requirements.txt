@@ -1,0 +1,5 @@
+# model-risk-platform — Python 3.13. Only what pipeline/*.py imports (validate_card.py is stdlib-only).
+numpy==2.1.3
+pandas==2.2.3
+# pandas' parquet engine: engine_models.py reads the dashboard's data/ohlcv.parquet + benchmarks.parquet
+pyarrow==24.0.0

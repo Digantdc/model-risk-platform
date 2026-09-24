@@ -1,7 +1,7 @@
 # Models platform — data contract (web/data/mrm_models.json)
 
-Built by `pipeline/engine_models.py` from: `pipeline/models_registry.json` (model list → local
-repo path + GitHub URL), each model repo's `MODEL_CARD.json` (narrative + ratings + links +
+Built by `pipeline/engine_models.py` from: `pipeline/models_registry.json` (model list → repo
+folder relative to the projects root + GitHub URL), each model repo's `MODEL_CARD.json` (narrative + ratings + links +
 pointers to result files), and `data/model_outputs.json` (accumulated output snapshots, IBD-style,
 with forward performance recomputed from `data/ohlcv.parquet` on every run).
 
@@ -80,6 +80,7 @@ with forward performance recomputed from `data/ohlcv.parquet` on every run).
   "full_columns": [{"key":"symbol","label":"Symbol","fmt":null}, {"key":"score","label":"Score 12m","fmt":"0.000"},
                    {"key":"p150","label":"p(+150%)","fmt":"pct"}, ...],   // fmt: null | "0.000" | "pct" | "0.0" | "0"
   "full_url": "https://github.com/.../results/scores_today_v3.csv",       // the WHOLE output stays on GitHub
+                                                                          // (card value; else links.github + outputs.source for a model repo)
                                                                           // (owner decision 2026-09-02: site = picks only)
   "recommendations": [ {...rows that passed the production screen, keys = outputs.columns incl. thesis,
                         + basket (bool: first basket_k by score = validated core basket), name, sector...} ],
@@ -279,7 +280,7 @@ v2 reader keeps working. Spec/state: `MODEL_HUB_STATE.md`. Policy: `pipeline/pol
 | `policy_scope` | `"model"` · `"tool_reviewed_as_model"` · `"tool"` — whether triggers, cadence and validation apply. For `"tool"` every not-measurable trigger's `note` reads "not applicable — tool …"; `trigger_state` stays `"ok"` and `alerts` is `[]`. |
 | `components[]` | pass-through (sub-engines / composite parts) |
 | `card_source` | `{discovered: bool, dir}` — `dir` is the card directory's basename only (no local paths in the feed) |
-| `links` | passed through untouched (`github` filled from the registry only when absent). Cards may carry `dev_doc_md` / `validation_doc_md` as URLs relative to `web/`, e.g. `data/mrm_docs/M-002/DEVELOPMENT.md`. |
+| `links` | passed through; `github` filled from the registry when the card's is absent or null. For an explicitly registered model repo (card at its repo root, `github` = the repo root URL) relative values (`code/`, `docs/DEV.md`, list items) become `<github>/tree|blob/main/<path>`; discovered dashboard-native cards keep their site-relative links. Cards may carry `dev_doc_md` / `validation_doc_md` as URLs relative to `web/`, e.g. `data/mrm_docs/M-002/DEVELOPMENT.md`. |
 | `validation.summary.status` | `"n/a"` on a tool whose card says so; its `verdict` is the card's `validation.note` |
 | `verdict_strip` (tools) | `"Tool · Calculator · validation n/a[ · reviewed as a model][ · feeds M-002, …]"` |
 
@@ -306,10 +307,15 @@ class / subtype outside the vocabularies = error; declared class disagreeing wit
 
 ### Registry `include[]` (auto-discovery)
 
-`models_registry.json` → `"include": ["/…/sp500-dashboard/models/*/MODEL_CARD.json"]`. Every match is
+`models_registry.json` → `"include": ["sp500-dashboard/models/*/MODEL_CARD.json"]`. Every match is
 registered with `path` = the card's directory, `card` = its basename, `github` = `links.github` or
 null. An explicit `models[]` entry wins on a duplicate id (logged "explicit entry wins"). The run
 log lists every discovered id; `meta.registry` carries the counts.
+
+Paths (2026-09-24): `models[].path`, `include[]` and `dashboard` are relative to the **projects root** —
+the folder the repos are cloned beside. Resolution: `$MRM_PROJECTS_ROOT`, else the registry's `root`
+(resolved against this repo's root; `".."` = the folder that holds model-risk-platform). Absolute paths
+still work; `$DASHBOARD_ROOT` still overrides the dashboard folder. No local path is stored in the repo.
 
 ### Exporter contract — what `outputs.source` must contain
 
@@ -356,7 +362,7 @@ card's `outputs.source` names, relative to the card directory: `outputs.json` (p
 
 ```bash
 python3 pipeline/engine_models.py --registry R.json --out OUT.json     # include[] globs in R.json are honoured
-python3 "/Users/digant/Trading View/sp500-dashboard/pipeline/export_model_outputs.py" [ID …]   # run exporters (all, or only these ids)
+python3 "<project root>/sp500-dashboard/pipeline/export_model_outputs.py" [ID …]   # run exporters (all, or only these ids)
 ```
 
 ## schema v3.1 (2026-09-03) — compact summary fields for the inventory row (additive, all optional)
