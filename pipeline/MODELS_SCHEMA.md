@@ -84,10 +84,15 @@ with forward performance recomputed from `data/ohlcv.parquet` on every run).
                                                                           // (owner decision 2026-09-02: site = picks only)
   "recommendations": [ {...rows that passed the production screen, keys = outputs.columns incl. thesis,
                         + basket (bool: first basket_k by score = validated core basket), name, sector...} ],
-  "basket_k": 20, "n_basket": 20,
-  "rows": "(alias of recommendations, kept for compatibility)"
+  "basket_k": 20, "n_basket": 20
+  // "rows" (a byte-identical alias of recommendations) is no longer written — v3.2 below
 },
-"tracking": [ {                                   // one row per (vintage, pick); IBD-style forward tracking
+"tracking_file": "data/model_tracking/M-001.json",  // v3.2: where this model's tracking rows now live
+                                                  //       (path relative to the cockpit root; not published)
+"tracking_rows": 118,                             // v3.3: rows TRACKED this run (the population behind the
+                                                  //       excursion stats); the file may persist fewer, see v3.3
+"tracking": [ {                                   // v3.2: NOT in the feed any more — the shape of each row in
+                                                  // tracking_file's "tracking" array. One row per (vintage, pick)
   "symbol":"EOSE","vintage":"2026-09-01","version":"v3","entry_date":"2026-09-01","entry_close":7.12,
   "last_date":"2026-09-02","close":7.30,"ret_now":0.025,"mfe_pct":0.04,"mae_pct":-0.01,
   "hi_since_date":"...","lo_since_date":"...","days_since":1,"sessions_since":1,"spy_ret":0.003,"alpha_now":0.022,
@@ -97,7 +102,7 @@ with forward performance recomputed from `data/ohlcv.parquet` on every run).
 "outputs_history[].forward_basket": "same shape, computed on basket=true picks only (the validated K)",
 "outputs_history[].n_basket": 20
 // UI (2026-09-02): the per-pick tracking table is NOT rendered — the site shows "Results by vintage"
-// only (Screen row + Core basket row per snapshot date); `tracking[]` stays in the feed for tooling.
+// only (Screen row + Core basket row per snapshot date). Tooling reads tracking from tracking_file (v3.2).
 ```
 Snapshots persist each pick's `entry_close` at creation (data/model_outputs.json) so tracking never
 drifts with later panel revisions. Fractions everywhere (×100 on display).
@@ -211,7 +216,7 @@ scratch-registry run described below.
 | `development.summary` | used as-is; engine still fills `build` | composed: `verdict` = first sentence of `development.use` (else `purpose`); `evidence` = `summary.perf` then `development.performance.headline`, each split on `" vs "` into `value` / `vs`; `caveats` = first 2 of `development.limitations` |
 | `development.summary.build` | used | `{version, trained_through (last version's `metrics.fit_cutoff`, else `cadence.last_retrain`), data_snapshot (`outputs.as_of`), commit (`git rev-parse --short HEAD` of the model repo), run_date}` |
 | `validation.summary` | used as-is | composed: `verdict` = first sentence of `validation.reliance`; `may_use` / `must_not` = the reliance sentence split on `CAN rely on …` / `CANNOT rely on …`; `top_findings` = up to 3 open observations, High first |
-| `validation.summary.open_high` / `oldest_open_days` | — | always engine-computed from the parsed observations (`raised`, else the validation date) |
+| `validation.summary.open_high` / `oldest_open_days` | — | always engine-computed from the observations (`raised`, else the validation date); `open_high` is `null` when finding status is not recorded (v3.4) |
 | `panels` | each path loaded and embedded | no panel keys; the panel triggers report `not_measurable` |
 | `derived` | applied | nothing derived; `versions[].metrics` and `development.performance` stay as authored |
 | `outputs.full_columns` | used | falls back to `outputs.columns` |
@@ -249,6 +254,16 @@ python3 pipeline/engine_models.py --registry /tmp/reg.json --out /tmp/feed.json
 
 `--out` (and therefore `--test-breach`) sets scratch mode: `data/model_outputs.json` is read but
 never rewritten.
+
+`data/model_outputs.json` is the only copy of past vintages, and they cannot be re-derived (2026-09-25).
+Every run, scratch or live, stops with exit 3 and writes nothing when the file exists but does not parse,
+when it is not an object keyed by model id, or when it is missing while `model_outputs.json.bak` exists.
+A live run copies the file it loaded to `model_outputs.json.bak` before its first save. Any save that would
+drop a loaded vintage or change any of its pick records is refused. The check is a per-vintage fingerprint
+of the whole pick list, so a pick that lost a field is caught too. To restore, copy the `.bak` (or the latest
+release copy) over the file. Coverage: `entry_close`, `forward` / `forward_basket` and tracking only price
+names in the US panel (`prices()` keeps `universe.csv` region US). NSE (`.NS`) picks therefore carry no
+`entry_close` and are left out of every result, so M-011's "Results by vintage" covers its US picks only.
 
 ## schema v3 (2026-09-03) — models AND tools: classification, frequency, outputs_status, registry include, exporter contract
 
@@ -373,3 +388,118 @@ Engine also always derives `summary.rating_short` (FIT / LIMITED / NOT VALIDATED
 from `validation.rating`) + `rating_note` (full text when longer), and `status_note` (`status` minus the `status_kind` word, when longer).
 
 - v3.1 addendum (2026-09-03): `summary.surface` = {tab, face} (where the model runs; UI 'Group: Where it runs'); feed-level `decisions[]` from `pipeline/decisions.json` (owner decision queue, rows D-00n with model_id/title/question/options/recommendation/status/opened/decided/decision), `meta.counts.open_decisions`, per-entry `decisions_open`.
+
+## schema v3.2 (2026-09-25) — tracking leaves the feed; compact writing (`schema_version` stays 3)
+
+Why: the feed reached 25.9 MiB and Cloudflare Pages rejects any file over 25 MiB, so the whole
+public deploy failed. 82% of the bytes were `models[].tracking`, which no view renders (results-only
+UI since 2026-09-02). M-021 tracks its whole ~2,250-name screen, so tracking grew ~1.6 MiB per
+scoring date. Splitting the feed by model would not have been enough: M-021's tracking alone would
+cross the cap within a few sessions.
+
+- `models[].tracking` is **no longer in the feed.** The engine writes each model's rows, unchanged,
+  to `data/model_tracking/<id>.json` under the cockpit root:
+  `{schema_version, id, as_of, run_date, n, vintages[], tracking[]}`. Rows have the same shape as
+  documented above. The file is pipeline-side only: `data/` is never published. The folder mirrors
+  the feed, so a file is removed once its model has no tracking rows. The rows are derived data and
+  can be recomputed at any time from `data/model_outputs.json` (the snapshot history with each
+  pick's entry_close) plus the price panel.
+- New entry keys `tracking_file` (path relative to the cockpit root) and `tracking_rows` (row count),
+  present only when the model has tracking rows.
+- `outputs.rows` is **no longer written.** It was a byte-identical alias of
+  `outputs.recommendations`, and every reader (the Hub's `mrmOutRecs`, `build_mrm_boot.py`) takes
+  recommendations first.
+- The feed is written with compact separators and atomically (temp file + rename). The engine warns
+  when it exceeds 20 MiB.
+- Scratch runs (`--out X.json` / `--test-breach X.json`) write their tracking to `X_tracking/<id>.json`
+  beside the scratch output, never to `data/model_tracking/`.
+- Measured on 2026-09-25: the feed went from 25.9 MiB (24.1 compact) to 2.6 MiB. Tracking takes
+  20.3 MiB across 7 files, 19.8 of it M-021. Hub rendering is unchanged, checked with a DOM
+  fingerprint of every view.
+
+## schema v3.3 (2026-09-25) — tracking cost: vectorised, persisted rows capped for screens (`schema_version` stays 3)
+
+Why: v3.2 moved tracking out of the feed but left its cost in the engine. M-021 treats its whole
+screen (~2,250 of ~2,900 scored names) as picks, so each scoring date added ~2,230 rows (~1.6 MiB)
+to its tracking file. Every run recomputed all of them with a pandas loop per symbol. The engine also
+re-read data/model_outputs.json (12 MB, ~1 MB more per M-021 vintage) once for every registry entry,
+and a live run rewrote it once for every entry too. Runtime, memory and disk all grew with every
+scoring date.
+
+- **Computation.** Each vintage is tracked as one slice of the price panel (sessions since the
+  snapshot × picks). The Results-by-vintage excursion stats (`median_mfe`, `median_mae`,
+  `hit150_ever` in `forward` / `forward_basket`) come straight from those arrays: the medians are
+  still taken over the 4-dp values a row carries. Row dicts are built only for persisted rows. Every
+  value is bit-identical to v3.2. On 2026-09-25 all 27,529 rows and 106 stat blocks were compared,
+  and the feed and data/model_outputs.json came out byte-identical between the old and new engines.
+- **Persisted rows.** A vintage with more than 500 picks (`TRACK_SCREEN_PICKS` in the engine) is a
+  screen, not a pick list. It persists only its core-basket rows (`basket: true`). The exception is
+  the model's latest vintage, which keeps every row. Every pick of every vintage is still tracked.
+  Today only M-021 is affected; the largest pick list elsewhere is M-007's 113.
+- **File header.** The tracking file header gains `n_tracked` (every row tracked this run) and
+  `capped_vintages` (the vintages persisted basket-only). `n` is still the number of rows in the file.
+  The feed's `tracking_rows` equals `n_tracked`, so for a capped model it is no longer the file's row
+  count. Dropped rows are derived data: rebuild them from data/model_outputs.json plus the price
+  panel with `track_picks` + `tracking_rows(t)` (no `keep` mask).
+- **Snapshot history.** data/model_outputs.json is read once per run and written once after the last
+  model, atomically, in its existing layout (indent=0). It is also written once more whenever a model
+  appends a new vintage, so the new vintage reaches disk at once. If the file exists but cannot be
+  read, it is not written. Scratch runs never write it.
+- **Measured 2026-09-25, 12 M-021 vintages.**
+  - Live-mode engine run: 30.0–32.3 s → 8.8–9.2 s.
+  - Scratch dry run: 14.3–14.7 s → 7.3–7.5 s.
+  - Tracking compute: 4.4 s → 0.1 s.
+  - M-021 tracking file: 19.8 → 1.7 MiB (26,731 → 2,356 rows).
+  - What is left is fixed cost: the price-panel load (~4.6 s, which also sets peak memory at
+    ~2–2.7 GB) and the per-card git lookups (~1 s).
+  - The one input that still grows with every scoring date is data/model_outputs.json itself,
+    ~1 MB per M-021 vintage of persisted pick lists.
+
+## schema v3.4 (2026-09-25) — honest finding counts, rating class, reconciled validation date (`schema_version` stays 3)
+
+Why: the Model Hub (v5) needs one meaning per name. The feed had three false signals. First, the
+engine replaced a card's own `validation.observations` with the synthesis-artifact list, which is
+empty when the card declares no synthesis artifact, so M-021 (19 findings) and M-022 (29) showed
+none. Second, `validation.summary.open_high` was 0 on every card that records no finding status,
+and the UI printed that as a green "0 open High". Third, 8 cards carry a `cadence.last_validation`
+older than their validation report, so the re-validation clock ran from the wrong date. All
+additions are additive; `rating_short` and `counts` keep their meaning.
+
+- **Observations (E1).** Synthesis-table rows still win and still rewrite `validation.counts`.
+  Without them, the card's own `validation.observations[]` pass through, and the card's `counts`
+  stand as authored. Every row gains `status_class`: `closed` when the status leads with
+  closed / done / resolved / mitigated, `open` for any other recorded status, `null` when no
+  status is recorded.
+- **Open findings (E2).** `validation.open_counts` = `{High, Medium, Low}` or `null`. Counted only
+  where status is recorded: (1) observations with a status, counting the ones that are not closed;
+  (2) else the card's `open_high` / `open_medium` / `open_low`; (3) else `null` ("not recorded").
+  The raised `counts` are never used. Rule 1 also writes `validation.open_high` / `open_medium` /
+  `open_low`. `validation.status_known` = `open_counts` is not null. `validation.open_high` is
+  still absent when unknown, so the `open_high_observation` trigger and `summary.open_high` keep
+  their shape. `validation.summary.open_high` = `null` when unknown, and `verdict_strip` then says
+  "open High not recorded". `oldest_open_days` and `top_findings` use `status_class`.
+- **Raised findings (E2).** `validation.raised_counts` = `{High, Medium, Low[, Other]}` or `null`,
+  keys case-normalised. Source: `counts`, else the observations, else the severity prefix of a
+  tool's `findings[]` strings (unparsed prefixes count as `Other`).
+- **Rating class (E3).** `summary.rating_class` is one of n/a, NOT FIT, NOT RELIABLE, NOT VALIDATED,
+  LIMITED, FIT or UNRECOGNISED. The head is the text before the first " — ", " – " or "(".
+  Evaluation order:
+  1. `validation.status` "n/a" or no rating → n/a.
+  2. Head starts NOT FIT → NOT FIT.
+  3. Head contains NOT RELIABLE or UNRELIABLE → NOT RELIABLE.
+  4. Head contains NOT VALIDATED → NOT VALIDATED.
+  5. LIMITED or WITH CONDITIONS anywhere in the rating → LIMITED.
+  6. Head starts FIT, or contains RELIABLE → FIT.
+  7. Anything else → UNRECOGNISED.
+
+  Unlike `rating_short`, NOT FIT is its own class. `rating_short` is unchanged for back-compat.
+- **Last validation (E4).** `cadence.last_validation` = the later of the card's
+  `cadence.last_validation` and `validation.date` (ISO dates only). `cadence.last_validation_source`
+  says which one set it: `validation.date`, `cadence` or `both`. `cadence.last_validation_card`
+  keeps the card's own date, so a reader can still show both. `next_validation`,
+  `overdue_validation` and the `validation_overdue` trigger run from the reconciled date.
+- **Measured 2026-09-25.** The feed grows 2.75 → 2.78 MB (+29 KB, mostly the 48 restored findings).
+  Rating classes: FIT 1, LIMITED 12, NOT FIT 1, NOT RELIABLE 5, NOT VALIDATED 4, n/a 10. Status is
+  recorded on 3 of 33 (M-001, M-021, M-022), 14 High findings open. Eight next-validation dates move
+  (M-004, M-005, M-006, M-011, M-012, M-013, M-014, M-016), all now running from their 2026-09-03
+  reports. `build_mrm_hub.py --check` output is identical before and after.

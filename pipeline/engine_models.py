@@ -26,6 +26,34 @@ Schema v3 (2026-09-03) — the inventory houses TOOLS beside MODELS (state: MODE
     exporter-written outputs.json (see MODELS_SCHEMA.md, schema v3);
   * registry `include[]` globs auto-discover dashboard-native cards; explicit entries win on id.
 
+Feed size (2026-09-25, MODELS_SCHEMA.md v3.2). The feed crossed Cloudflare Pages' 25 MiB per-file cap
+(25.9 MiB, written one value per line) and the public deploy failed. 82% of it was per-pick `tracking`,
+which no view renders (the UI went results-only on 2026-09-02). M-021 tracks its whole ~2,250-name
+screen, so tracking grew ~1.6 MiB with every scoring date. Now:
+  * `tracking` leaves the feed. Each model's rows go to <cockpit>/data/model_tracking/<id>.json, one
+    file per model, same row shape, next to the snapshot history they are derived from. They stay
+    pipeline-side and are never published. The model entry keeps `tracking_file` and `tracking_rows`;
+  * `outputs.rows` is no longer written. It was a byte-identical copy of `outputs.recommendations`,
+    and every reader prefers recommendations;
+  * the feed is written compact and atomically (temp file + rename), with a warning above 20 MiB.
+
+Tracking cost (2026-09-25, MODELS_SCHEMA.md v3.3). Moving the rows out of the feed left their cost in the
+engine. The cost scaled with M-021's screen, so runtime, memory and disk all grew with every scoring date. Now:
+  * each vintage is tracked with one slice of the price panel instead of a pandas loop per symbol, and
+    the Results-by-vintage excursion stats are read from those arrays. Row dicts are built only for the
+    rows that are persisted. All values use the same float operations as before, so the feed is unchanged;
+  * a vintage with more than TRACK_SCREEN_PICKS picks is a screen, not a pick list. It persists only its
+    core-basket rows, except the model's latest vintage, which keeps every row. Everything is still
+    tracked, and `tracking_rows` still counts every tracked row;
+  * data/model_outputs.json is read once per run and written once, atomically. Before this, build_model
+    re-read and rewrote the whole file for every registry entry (33 × 12 MB per run).
+
+History safety (2026-09-25). data/model_outputs.json is the only copy of past vintages, and they cannot be
+regenerated. `load_json(...) or {}` used to read a truncated file as an empty history, and the next write
+then kept only the current vintage. Now a history that exists but does not parse, or that is missing while
+its .bak exists, stops the run before anything is written (exit 3). Each live run keeps the file it loaded as
+model_outputs.json.bak, and no save may drop a loaded vintage or change any of its pick records.
+
 Usage:
     python3 pipeline/engine_models.py                      # write the real feed
     python3 pipeline/engine_models.py --test-breach /tmp/x.json
@@ -38,7 +66,7 @@ Paths: registry paths are relative to the projects root (the folder the repos ar
     MRM_PROJECTS_ROOT   that folder (default: the registry's `root`, ".." = the parent of this repo)
     DASHBOARD_ROOT      the cockpit folder the feed is written into (default: <projects root>/<registry `dashboard`>)
 """
-import glob, json, os, re, sys
+import glob, hashlib, json, os, re, shutil, sys
 from datetime import date, datetime
 import numpy as np
 import pandas as pd
@@ -197,6 +225,50 @@ def _rating_short(validation):
     note = rating if rating and len(str(rating)) > len(short) else None
     return short, note
 
+def _rating_class(validation):
+    """Model Hub v5 rating class (Phase B E3): n/a | NOT FIT | NOT RELIABLE | NOT VALIDATED |
+    LIMITED | FIT | UNRECOGNISED. Unlike `rating_short` (kept for back-compat), NOT FIT is its own
+    class (validated, then failed) and LIMITED / WITH CONDITIONS anywhere in the rating wins over a
+    FIT head. Head = the text before the first ' — ', ' – ' or '('. Same rule as rating_class() in
+    the cockpit's pipeline/build_mrm_hub.py, which reads this field once it is present."""
+    val = validation or {}
+    rating = " ".join(str(val.get("rating") or "").split())
+    if str(val.get("status") or "").strip().lower() == "n/a" or not rating:
+        return "n/a"
+    full = rating.upper()
+    head = re.split(r" \u2014 | \u2013 |\(", full, maxsplit=1)[0].strip()
+    if head.startswith("NOT FIT"): return "NOT FIT"
+    if "NOT RELIABLE" in head or "UNRELIABLE" in head: return "NOT RELIABLE"
+    if "NOT VALIDATED" in head: return "NOT VALIDATED"
+    if "LIMITED" in full or "WITH CONDITIONS" in full: return "LIMITED"
+    if head.startswith("FIT") or "RELIABLE" in head: return "FIT"
+    return "UNRECOGNISED"
+
+_CLOSED_RX = re.compile(r"^\s*(closed|done|resolved|mitigated)\b", re.I)
+
+def _status_class(status):
+    """An observation's free-text status -> 'closed' (it leads with closed / done / resolved /
+    mitigated), 'open' (any other recorded status) or None (no status recorded). Cards write
+    'closed — gates recoded …' or 'open — disclosed …', so only the leading word classifies."""
+    s = str(status or "").strip()
+    if not s: return None
+    return "closed" if _CLOSED_RX.match(s) else "open"
+
+def _sev_word(sev):
+    """'High' | 'Medium' | 'Low' from any spelling ('high', 'Med', 'H'), else None."""
+    return {"h": "High", "m": "Medium", "l": "Low"}.get(str(sev or "").strip()[:1].lower())
+
+def _last_validation(card_date, report_date):
+    """Phase B E4: (last validation, source). The later of the card's cadence.last_validation and
+    its validation.date. Source is 'validation.date', 'cadence' or 'both' (they agree). Only ISO
+    dates compete. A card with neither keeps whatever its cadence says."""
+    a, b = (str(x)[:10] if re.match(r"\d{4}-\d{2}-\d{2}", str(x or "")) else None
+            for x in (card_date, report_date))
+    if a and b: return max(a, b), ("both" if a == b else "validation.date" if b > a else "cadence")
+    if b: return b, "validation.date"
+    if a: return a, "cadence"
+    return card_date or None, ("cadence" if card_date else None)
+
 def _status_note(status_text, kind):
     """The card's free-text `status` minus the `status_kind` word, when the former says more —
     e.g. 'retired to heuristic' (retired) -> 'to heuristic'; 'production (private)' -> 'private'."""
@@ -235,6 +307,7 @@ def build_summary(card, outputs):
         s["perf"] = [list(p)[:2] for p in h[:3] if isinstance(p, (list, tuple)) and len(p) >= 2]
     # schema v3.1 (§D): governance chip vocabulary — always engine-derived, never authored
     s["rating_short"], s["rating_note"] = _rating_short(card.get("validation"))
+    s["rating_class"] = _rating_class(card.get("validation"))    # Model Hub v5 (Phase B E3)
     s["status_note"] = _status_note(card.get("status"), status_kind(card.get("status")))
     recs = ((outputs or {}).get("recommendations")) or []
     s["top_picks"] = [{"symbol": r.get("symbol"), "rank": r.get("rank"), "thesis": r.get("thesis", "")}
@@ -323,13 +396,15 @@ def build_val_summary(card, m):
     obs = val.get("observations") or []
     if not s.get("top_findings"):
         rank = {"High": 0, "Medium": 1, "Low": 2}
-        top = sorted([o for o in obs if o.get("status") != "closed"],
+        top = sorted([o for o in obs if o.get("status_class") != "closed"],
                      key=lambda o: rank.get(o.get("severity"), 3))[:3]
         s["top_findings"] = [{"id": o.get("id"), "severity": o.get("severity"), "title": o.get("title")}
                              for o in top]
-    s["open_high"] = int(val.get("open_high") or 0)
+    # Phase B E2: null = finding status not recorded. It used to be 0 on every such card, which the
+    # UI printed as a green "0 open High".
+    s["open_high"] = None if val.get("open_high") is None else int(val["open_high"])
     ages = [int((TODAY - pd.Timestamp(o.get("raised") or val.get("date"))).days)
-            for o in obs if o.get("severity") == "High" and o.get("status") != "closed"
+            for o in obs if o.get("severity") == "High" and o.get("status_class") != "closed"
             and (o.get("raised") or val.get("date"))]
     s["oldest_open_days"] = max(ages) if ages else None
     s["open_conditions"] = [c.get("id") for c in (val.get("conditions") or [])
@@ -341,8 +416,9 @@ def make_verdict_strip(m):
     """One line, ≤160 chars, that the UI can print above every sub-view."""
     vs = (m.get("validation") or {}).get("summary") or {}
     bits = [vs.get("rating") or (m.get("validation") or {}).get("rating") or "unrated"]
-    oh, od = vs.get("open_high") or 0, vs.get("oldest_open_days")
-    bits.append(f"{oh} open High" + (f" (oldest {od}d)" if oh and od is not None else ""))
+    oh, od = vs.get("open_high"), vs.get("oldest_open_days")
+    bits.append("open High not recorded" if oh is None else
+                f"{oh} open High" + (f" (oldest {od}d)" if oh and od is not None else ""))
     perf = (m.get("summary") or {}).get("perf") or []
     if perf and isinstance(perf[0], (list, tuple)) and len(perf[0]) >= 2:
         bits.append(f"{perf[0][0]} {perf[0][1]}")
@@ -499,6 +575,77 @@ def prices():
         _px["spy"] = b[b.symbol == "SPY"].set_index("date").close.sort_index()
     return _px["wide"], _px["spy"]
 
+# ---------------- snapshot history (read once, written once) ----------------
+"""data/model_outputs.json holds every vintage's pick list and entry closes, and nothing else has a
+copy of them. Each model touches only its own key. Until 2026-09-25 build_model re-read and rewrote
+the whole file for every registry entry: 33 reads and 33 non-atomic writes of 12 MB per live run,
+growing ~1 MB with each M-021 vintage.
+
+Past vintages cannot be regenerated, so the file is never replaced by an empty or partial copy
+(2026-09-25). The old `load_json(path) or {}` read a truncated file as an empty history, and the next
+save kept only the current vintage. Now:
+  * a file that exists but does not parse, or is not an object keyed by model id, raises HistoryError
+    before anything is written. Scratch runs raise too, and main() exits 3;
+  * a missing file starts an empty history only when no .bak sits beside it. A missing file with a .bak
+    means the history was lost, so the run stops;
+  * the first save of a live run copies the file as loaded to model_outputs.json.bak: one rolling local
+    copy, the previous run's history;
+  * every save checks that each loaded vintage is still present with its pick records unchanged, and
+    refuses to write if one is not. The check is a per-vintage fingerprint of the whole pick list, so a
+    pick that lost a field (thesis, entry_close) is caught, not only a lost pick."""
+HIST_PATH = os.path.join(DATA, "model_outputs.json")
+HIST_BAK = HIST_PATH + ".bak"
+
+class HistoryError(RuntimeError):
+    """The snapshot history cannot be trusted, so this run writes nothing more."""
+
+def _vintages(h):
+    """{model id: {vintage date: (pick count, md5 of its pick records)}}: what every later save must still
+    contain, unchanged. The engine never edits a stored vintage's picks, so any difference is a defect."""
+    return {mid: {r.get("date"): (len(r.get("picks") or []),
+                                  hashlib.md5(json.dumps(r.get("picks"), sort_keys=True, default=str).encode()).hexdigest())
+                  for r in rows if isinstance(r, dict)}
+            for mid, rows in h.items() if isinstance(rows, list)}
+
+_hist = {}
+def history():
+    if "h" not in _hist:
+        if not os.path.exists(HIST_PATH):
+            if os.path.exists(HIST_BAK):
+                raise HistoryError(f"{HIST_PATH} is missing but its .bak exists: restore it (cp {HIST_BAK} "
+                                   f"{HIST_PATH}), or delete the .bak to start an empty history on purpose")
+            print("  [history] no model_outputs.json and no .bak: starting an empty snapshot history")
+            h = {}
+        else:
+            try:
+                with open(HIST_PATH) as f: h = json.load(f)
+            except Exception as e:
+                raise HistoryError(f"{HIST_PATH} exists but cannot be parsed ({type(e).__name__}: {e}). It is left "
+                                   "untouched: restore model_outputs.json.bak or the latest release copy, then rerun") from e
+            if not isinstance(h, dict):
+                raise HistoryError(f"{HIST_PATH} holds a JSON {type(h).__name__}, not an object keyed by model id. "
+                                   "It is left untouched")
+        _hist["h"], _hist["loaded"] = h, _vintages(h)
+    return _hist["h"]
+
+def save_history():
+    """Atomic, in the file's existing layout (indent=0). Called by build_model when it appends a vintage
+    (the vintage reaches disk at once) and once by main(). A scratch/dry run runs the same check, so it
+    fails where the live run would, but never writes."""
+    if "h" not in _hist: return
+    now = _vintages(_hist["h"])
+    lost = [f"{mid} {d} ({fp[0]} picks)" for mid, vs in _hist["loaded"].items() for d, fp in vs.items()
+            if now.get(mid, {}).get(d) != fp]
+    if lost:
+        raise HistoryError(f"refusing to write {HIST_PATH}: {len(lost)} loaded vintage(s) missing or changed "
+                           f"({', '.join(lost[:5])}{', …' if len(lost) > 5 else ''})")
+    if SCRATCH: return
+    if not _hist.get("bak_done"):
+        _hist["bak_done"] = True
+        if os.path.exists(HIST_PATH):        # copy, never move: the history file exists at every instant
+            shutil.copy2(HIST_PATH, HIST_BAK + ".tmp"); os.replace(HIST_BAK + ".tmp", HIST_BAK)
+    write_json_atomic(HIST_PATH, _hist["h"], indent=0)
+
 def forward_perf(picks, start):
     """Return performance of a pick list from `start` to the latest close."""
     wide, spy = prices()
@@ -529,29 +676,67 @@ def bucket_now(r):
     return (">=+150%" if r >= 1.5 else "+100..150%" if r >= 1.0 else "+50..100%" if r >= 0.5 else
             "0..+50%" if r >= 0 else "-25..0%" if r >= -0.25 else "<-25%")
 
+TRACK_SCREEN_PICKS = 500   # a vintage with more picks than this is a screen, not a pick list (v3.3)
+
 def track_picks(picks, start):
-    """IBD-style rows: entry/now/return/MFE/MAE/hit flags for each pick since the snapshot date."""
+    """Tracking arrays for one snapshot: one slot per pick with a close since the snapshot date, in
+    pick order; None when the snapshot predates the price panel. One slice of the panel (sessions
+    since the snapshot × picks) replaces the old per-symbol pandas loop. Every value comes from the
+    same float operation the loop used: the first date of the high/low (as idxmax/idxmin), and entry =
+    the persisted entry_close or, failing that, the first close."""
     wide, spy = prices()
     start = pd.Timestamp(start)
     i0 = wide.index.get_indexer([start], method="pad")[0]
-    if i0 < 0: return []
-    d0 = wide.index[i0]; path = wide.iloc[i0:]
+    if i0 < 0: return None
+    d0 = wide.index[i0]
     s0 = spy[spy.index <= d0]; s1 = spy
     spy_ret = float(s1.iloc[-1] / s0.iloc[-1] - 1) if len(s0) else None
+    col = wide.columns.get_indexer([p["symbol"] if isinstance(p, dict) else p for p in picks])
+    slot = np.flatnonzero(col >= 0)                      # picks the panel prices
+    A = wide.to_numpy()[i0:, col[slot]]                  # sessions since d0 × those picks
+    ok = ~np.isnan(A)
+    has = ok.any(axis=0)                                 # at least one close since d0
+    slot, A, ok = slot[has], A[:, has], ok[:, has]
+    j = np.arange(A.shape[1])
+    last = A.shape[0] - 1 - ok[::-1].argmax(axis=0)      # last close since d0
+    hi = np.nanargmax(A, axis=0); lo = np.nanargmin(A, axis=0)
+    first_px = A[ok.argmax(axis=0), j].tolist()          # the first close, when no entry_close was persisted
+    ec = [picks[k].get("entry_close") if isinstance(picks[k], dict) else None for k in slot]
+    entry = np.array([float(e or f) for e, f in zip(ec, first_px)], dtype=float)
+    last_px = A[last, j]
+    return {"picks": picks, "slot": slot, "d0": d0, "dates": wide.index[i0:], "spy_ret": spy_ret,
+            "entry": entry, "last_px": last_px, "last": last, "hi": hi, "lo": lo, "n_obs": ok.sum(axis=0),
+            "ret": last_px / entry - 1, "mfe": A[hi, j] / entry - 1, "mae": A[lo, j] / entry - 1,
+            "basket": np.array([bool(picks[k].get("basket", False)) if isinstance(picks[k], dict) else False
+                                for k in slot], dtype=bool)}
+
+def excursions(t, sel, fwd):
+    """Add median_mfe / median_mae / hit150_ever to a forward block, taken over the tracked slots
+    in `sel`. The medians are taken over the 4-dp values a tracking row carries, as they always were."""
+    if t is None or not fwd: return
+    mfe, mae = t["mfe"][sel], t["mae"][sel]
+    if not len(mfe): return
+    fwd["median_mfe"] = round(float(np.median([round(x, 4) for x in mfe.tolist()])), 4)
+    fwd["median_mae"] = round(float(np.median([round(x, 4) for x in mae.tolist()])), 4)
+    fwd["hit150_ever"] = round(float(np.mean(mfe >= 1.5)), 4)
+
+def tracking_rows(t, keep=None):
+    """IBD-style rows (entry/now/return/MFE/MAE/hit flags since the snapshot date) for the tracked
+    slots where `keep` is True, or for every slot when keep is None."""
+    if t is None: return []
+    d0, dates, spy_ret = t["d0"], t["dates"], t["spy_ret"]
     rows = []
-    for p in picks:
+    for s in (range(len(t["slot"])) if keep is None else np.flatnonzero(keep)):
+        p = t["picks"][t["slot"][s]]
         sym = p["symbol"] if isinstance(p, dict) else p
-        if sym not in path.columns: continue
-        ser = path[sym].dropna()
-        if ser.empty: continue
-        entry = float((p.get("entry_close") if isinstance(p, dict) else None) or ser.iloc[0])
-        last = float(ser.iloc[-1]); ret = last / entry - 1
-        mfe = float(ser.max() / entry - 1); mae = float(ser.min() / entry - 1)
+        entry, last, ret = float(t["entry"][s]), float(t["last_px"][s]), float(t["ret"][s])
+        mfe, mae, li = float(t["mfe"][s]), float(t["mae"][s]), int(t["last"][s])
         rows.append({"symbol": sym, "entry_date": d0.date().isoformat(), "entry_close": round(entry, 4),
-                     "last_date": ser.index[-1].date().isoformat(), "close": round(last, 4),
+                     "last_date": dates[li].date().isoformat(), "close": round(last, 4),
                      "ret_now": round(ret, 4), "mfe_pct": round(mfe, 4), "mae_pct": round(mae, 4),
-                     "hi_since_date": ser.idxmax().date().isoformat(), "lo_since_date": ser.idxmin().date().isoformat(),
-                     "days_since": int((ser.index[-1] - d0).days), "sessions_since": int(len(ser) - 1),
+                     "hi_since_date": dates[t["hi"][s]].date().isoformat(),
+                     "lo_since_date": dates[t["lo"][s]].date().isoformat(),
+                     "days_since": int((dates[li] - d0).days), "sessions_since": int(t["n_obs"][s] - 1),
                      "spy_ret": None if spy_ret is None else round(spy_ret, 4),
                      "alpha_now": None if spy_ret is None else round(ret - spy_ret, 4),
                      "hit50": bool(ret >= 0.5), "hit100": bool(ret >= 1.0), "hit150": bool(ret >= 1.5),
@@ -641,11 +826,13 @@ def build_outputs(root, cfg):
     rec_keys = keys + ["basket"] + [k for k in ("name", "sector") if k in df.columns and k not in keys]
     # the whole scored universe stays on GitHub (owner decision 2026-09-02): the site shows picks only
     full_url = cfg.get("full_url")
+    # no `rows` alias (2026-09-25): it was a byte-identical second copy of recommendations
+    # (1.1 MiB for M-021 alone) and every reader takes recommendations first
     return {"as_of": stamp, "universe_scored": int(len(df)), "ranking_column": rank_col,
             "columns": cols_cfg + [{"key": "basket", "label": "Basket"}],
             "recommendations": to_rows(recs, rec_keys), "basket_k": K, "n_basket": int(recs.basket.sum()),
             "full_url": full_url, "full_columns": full_cols,
-            "n_screened": int(df.screen.sum()), "rows": to_rows(recs, rec_keys)}, picks, None
+            "n_screened": int(df.screen.sum())}, picks, None
 
 # ---------------- schema v3: classification + frequency ----------------
 """Model vs tool. The test (policy.json `classification_test`, MODEL_TIERING_POLICY.md §0) is
@@ -790,13 +977,18 @@ def build_model(entry):
     if own_repo: m["links"] = repo_links(m["links"], own_repo)
     key = f"{(card.get('materiality') or {}).get('rating')}|{(card.get('complexity') or {}).get('rating')}"
     tier = POLICY["tier_matrix"].get(key, 3); cad = POLICY["cadence"][str(tier)]
-    lr = card.get("cadence", {}).get("last_retrain"); lv = card.get("cadence", {}).get("last_validation")
+    lr = card.get("cadence", {}).get("last_retrain"); lv_card = card.get("cadence", {}).get("last_validation")
+    # Phase B E4: on some cards the validation report is newer than cadence.last_validation (a
+    # re-validation that never reached the cadence block). The clock runs from the later date, and
+    # the card's own date is kept beside it so readers can still show both.
+    lv, lv_src = _last_validation(lv_card, (card.get("validation") or {}).get("date"))
     nr = add_months(lr, cad["retrain_months"]) if lr else None
     nv = add_months(lv, cad["revalidate_months"]) if lv else None
     m["tier"] = tier
     m["cadence"] = {"retrain_months": cad["retrain_months"], "revalidate_months": cad["revalidate_months"],
                     "monitor": cad["monitor"], "last_retrain": lr, "next_retrain": nr,
-                    "last_validation": lv, "next_validation": nv,
+                    "last_validation": lv, "last_validation_source": lv_src, "last_validation_card": lv_card,
+                    "next_validation": nv,
                     "overdue_retrain": bool(nr and pd.Timestamp(nr) < TODAY),
                     "overdue_validation": bool(nv and pd.Timestamp(nv) < TODAY)}
     # schema v3: model vs tool, and how often it scores / retrains / is re-validated
@@ -833,10 +1025,40 @@ def build_model(entry):
                     sev = {"Med": "Medium"}.get(sev, sev)
                     obs.append({"id": r[0], "severity": sev, "title": r[2], "remediation": r[3],
                                 "status": "closed" if ("positive" in r[3].lower() or "closed" in r[3].lower() or r[3].startswith("None")) else "open"})
-    m["validation"]["observations"] = obs
+    # Phase B E1: a card that lists its own observations (no synthesis artifact) keeps them. They used
+    # to be overwritten with the empty synthesis list. Only synthesis rows rewrite `counts`; a card's
+    # own counts stand as authored.
+    val = m["validation"]
     if obs:
-        m["validation"]["counts"] = {k: sum(o["severity"] == k for o in obs) for k in ("High", "Medium", "Low")}
-        m["validation"]["open_high"] = sum(o["severity"] == "High" and o["status"] == "open" for o in obs)
+        val["counts"] = {k: sum(o["severity"] == k for o in obs) for k in ("High", "Medium", "Low")}
+    else:
+        obs = [dict(o) for o in (val.get("observations") or []) if isinstance(o, dict)]
+    for o in obs:
+        o["status_class"] = _status_class(o.get("status"))
+    val["observations"] = obs
+    # Phase B E2: open findings only where their status is recorded. (1) Observations with a status:
+    # count the ones not closed. (2) Else the card's open_high / open_medium / open_low. (3) Else
+    # null, shown as "not recorded". The raised `counts` include closed findings and are never used.
+    if any(o["status_class"] for o in obs):
+        oc = {k: sum(_sev_word(o.get("severity")) == k and o["status_class"] != "closed" for o in obs)
+              for k in ("High", "Medium", "Low")}
+        val["open_high"], val["open_medium"], val["open_low"] = oc["High"], oc["Medium"], oc["Low"]
+    elif val.get("open_high") is not None:
+        oc = {"High": val.get("open_high"), "Medium": val.get("open_medium"), "Low": val.get("open_low")}
+    else:
+        oc = None
+    val["open_counts"], val["status_known"] = oc, oc is not None
+    # raised (open or closed) with case-normalised keys: `counts`, else the listed observations, else
+    # the severity prefix of a tool's findings[] strings. Null when nothing is recorded.
+    words = ([(k, n) for k, n in val["counts"].items() if isinstance(n, (int, float))]
+             if isinstance(val.get("counts"), dict) and val["counts"] else
+             [(o.get("severity"), 1) for o in obs] if obs else
+             [((re.match(r"\s*(high|medium|low)\b", f, re.I) or [None, None])[1], 1)
+              for f in (val.get("findings") or []) if isinstance(f, str)])
+    rc = {"High": 0, "Medium": 0, "Low": 0} if words else None
+    for k, n in words:
+        k = _sev_word(k) or "Other"; rc[k] = rc.get(k, 0) + int(n)
+    val["raised_counts"] = rc
     # `derived`: card-declared pulls out of result artifacts into the version list and the
     # performance block — replaces the old hardcoded eval_v3 / eval_v3_6m branches, so a second
     # model wires its own gate metrics without an engine edit. Values are dotted key paths.
@@ -907,9 +1129,9 @@ def build_model(entry):
     m["summary"]["class"] = cls["class"]; m["summary"]["class_label"] = class_label(cls)
     m["summary"]["freq"] = freq_label(m["frequency"]); m["summary"]["outputs_status"] = m["outputs_status"]
     m["summary"]["status_kind"] = m["status_kind"]
-    hist_path = os.path.join(DATA, "model_outputs.json")
-    hist = load_json(hist_path) or {}
+    hist = history()
     hm = hist.get(m["id"]) or []                  # no empty history rows for entries without outputs
+    appended = False
     if out and out.get("as_of") and picks and not any(h["date"] == out["as_of"] for h in hm):
         hist[m["id"]] = hm
         wide, _ = prices()
@@ -919,7 +1141,11 @@ def build_model(entry):
                 v = wide.iloc[i0][p["symbol"]]
                 p["entry_close"] = None if pd.isna(v) else round(float(v), 4)
         hm.append({"date": out["as_of"], "version": m["version"], "n": len(picks), "picks": picks})
-    tracking = []
+        appended = True
+    # every pick of every vintage is tracked (the excursion stats need them all); a screen-wide
+    # vintage persists only its core-basket rows unless it is the latest one (v3.3)
+    tracking, n_tracked, capped = [], 0, []
+    latest = max((h["date"] for h in hm), default=None)
     for h in hm:
         syms = [p["symbol"] if isinstance(p, dict) else p for p in h["picks"]]
         h["forward"] = forward_perf(syms, h["date"])
@@ -927,22 +1153,22 @@ def build_model(entry):
         bsyms = [p["symbol"] for p in h["picks"] if isinstance(p, dict) and p.get("basket")]
         h["forward_basket"] = forward_perf(bsyms, h["date"]) if bsyms else None
         h["n_basket"] = len(bsyms)
-        rows = track_picks(h["picks"], h["date"])
+        t = track_picks(h["picks"], h["date"])
+        if t is not None:
+            n_tracked += len(t["slot"])
+            excursions(t, slice(None), h["forward"])
+            excursions(t, t["basket"], h.get("forward_basket"))
+        screen = len(h["picks"]) > TRACK_SCREEN_PICKS and h["date"] != latest
+        if screen: capped.append(h["date"])
+        rows = tracking_rows(t, t["basket"] if screen and t is not None else None)
         for r in rows: r["vintage"] = h["date"]; r["version"] = h.get("version")
         tracking.extend(rows)
-        def excursions(rs, fwd):
-            if rs and fwd:
-                fwd["median_mfe"] = round(float(np.median([r["mfe_pct"] for r in rs])), 4)
-                fwd["median_mae"] = round(float(np.median([r["mae_pct"] for r in rs])), 4)
-                fwd["hit150_ever"] = round(float(np.mean([r["hit150_ever"] for r in rs])), 4)
-        excursions(rows, h["forward"])
-        excursions([r for r in rows if r.get("basket")], h.get("forward_basket"))
         h["basket_picks"] = bsyms
-    if not SCRATCH:                     # a scratch/dry run never touches the persisted history
-        json.dump(_nan_safe(hist), open(hist_path, "w"), indent=0)
+    if appended: save_history()         # a new vintage reaches disk at once; main() saves the rest
     m["outputs_history"] = sorted([{k: v for k, v in h.items() if k != "picks"} | {"picks": [p["symbol"] if isinstance(p, dict) else p for p in h["picks"]]} for h in hm],
                                   key=lambda h: h["date"], reverse=True)
-    m["tracking"] = sorted(tracking, key=lambda r: (r["vintage"], -r["ret_now"]), reverse=True)
+    m["tracking"] = {"rows": sorted(tracking, key=lambda r: (r["vintage"], -r["ret_now"]), reverse=True),
+                     "n_tracked": n_tracked, "capped_vintages": sorted(capped, reverse=True)}
     # verdict-first blocks, then the triggers that read them
     m["development"]["summary"] = build_dev_summary(card, m, root)
     m["validation"]["summary"] = build_val_summary(card, m)
@@ -988,13 +1214,70 @@ def inject_breach(panel, m):
     print(f"  [--test-breach] injected PSI 0.30 at {m['id']} {f.get('name')} @ "
           f"{(panel.get('months') or ['?'])[i]}")
 
+PAGES_WARN_BYTES = 20 * 1024 * 1024     # Cloudflare Pages rejects any single file over 25 MiB
+
+def write_json_atomic(path, obj, indent=None):
+    """JSON via a temp file + rename, so the local server or build_public's copy never reads a
+    half-written file. Compact, unless `indent` keeps a file's existing layout. The temp file is fsynced
+    before the rename, so a power cut cannot leave the name on unwritten data, and it is removed if the
+    write fails. Returns the size in bytes."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    # json.dumps, not json.dump: the same bytes ~4x faster (dump streams through the pure-Python encoder),
+    # and a value that cannot be serialised fails here, before any temp file exists
+    text = (json.dumps(_nan_safe(obj), separators=(",", ":"), default=str) if indent is None
+            else json.dumps(_nan_safe(obj), indent=indent))
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w") as f:
+            f.write(text); f.flush(); os.fsync(f.fileno())
+    except BaseException:
+        try: os.remove(tmp)
+        except OSError: pass
+        raise
+    os.replace(tmp, path)
+    return os.path.getsize(path)
+
+def split_tracking(models, as_of, track_dir, rel_root):
+    """Move every model's per-pick tracking out of the feed into track_dir/<id>.json (see the module
+    docstring, "Feed size" and "Tracking cost"). One file per model that tracked any pick. `n` is the
+    rows in the file, `n_tracked` every row tracked this run, and `capped_vintages` the screen-wide
+    vintages that persist only their core-basket rows. The folder mirrors the feed, so a file whose
+    model no longer tracks anything is removed. Returns (files, rows persisted, rows tracked, bytes)."""
+    os.makedirs(track_dir, exist_ok=True)
+    written, n_rows, n_tracked, n_bytes = set(), 0, 0, 0
+    for m in models:
+        tr = m.pop("tracking", None) or {}
+        rows, n = tr.get("rows") or [], int(tr.get("n_tracked") or 0)
+        if not n: continue
+        fn = f"{m['id']}.json"
+        path = os.path.join(track_dir, fn)
+        n_bytes += write_json_atomic(path, {
+            "schema_version": SCHEMA_VERSION, "id": m["id"], "as_of": as_of, "run_date": TODAY.date().isoformat(),
+            "n": len(rows), "n_tracked": n, "capped_vintages": tr.get("capped_vintages") or [],
+            "vintages": sorted({r["vintage"] for r in rows if r.get("vintage")}, reverse=True),
+            "tracking": rows})
+        m["tracking_file"] = os.path.relpath(path, rel_root)    # relative: no local path in the feed
+        m["tracking_rows"] = n          # every row tracked: the population behind the excursion stats
+        written.add(fn); n_rows += len(rows); n_tracked += n
+    for fn in os.listdir(track_dir):
+        if fn.endswith((".json", ".json.tmp")) and fn not in written:
+            os.remove(os.path.join(track_dir, fn))
+    return len(written), n_rows, n_tracked, n_bytes
+
 def main():
     if TEST_BREACH and not OUT_PATH:
         print("--test-breach needs a scratch output path: engine_models.py --test-breach /tmp/feed.json",
               file=sys.stderr)
         return 2
     entries = registry_entries(REG)
-    models = sorted([x for x in (build_model(e) for e in entries) if x], key=_id_key)   # M- before T-
+    try:
+        history()           # first: a history that cannot be trusted stops the run before any model is built
+        models = sorted([x for x in (build_model(e) for e in entries) if x], key=_id_key)   # M- before T-
+        save_history()      # once, after the last model (each one refreshed its own vintages' forward blocks)
+    except HistoryError as e:
+        print(f"ERROR: snapshot history: {e}. The feed and the tracking files were not written this run.",
+              file=sys.stderr)
+        return 3
     # as_of = last settled session in the price panel (not the run date) so the freshness
     # badge ages this tab like every other tab
     try: as_of = prices()[0].index.max().date().isoformat()
@@ -1033,7 +1316,17 @@ def main():
     dest = OUT_PATH or os.path.join(WEB, "mrm_models.json")
     os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
     os.makedirs(WEB, exist_ok=True)
-    json.dump(_nan_safe(feed), open(dest, "w"), indent=0, default=str)
+    # tracking first: it is popped off the same model dicts the feed holds. A scratch run keeps its
+    # tracking beside its own output and never touches data/model_tracking/.
+    if SCRATCH: track_dir, rel_root = os.path.splitext(dest)[0] + "_tracking", os.path.dirname(os.path.abspath(dest))
+    else: track_dir, rel_root = os.path.join(DATA, "model_tracking"), DASH
+    n_tf, n_tr, n_tt, b_tr = split_tracking(models, as_of, track_dir, rel_root)
+    size = write_json_atomic(dest, feed)
+    print(f"{os.path.basename(dest)}: {size / 1048576:.2f} MiB compact; tracking -> {os.path.relpath(track_dir, rel_root)}/ "
+          f"({n_tf} files, {n_tr:,} of {n_tt:,} tracked rows persisted, {b_tr / 1048576:.1f} MiB, not published)")
+    if size > PAGES_WARN_BYTES:
+        print(f"WARN: {os.path.basename(dest)} is {size / 1048576:.1f} MiB — Cloudflare Pages rejects files over "
+              f"25 MiB and the whole public deploy fails; shrink the feed at this writer")
     print(f"{os.path.basename(dest)}: {len(models)} entries ({n_models} models, {len(models) - n_models} tools); "
           f"alerts {feed['summary']['alerts_by_severity']}; card issues {issues}; " + "; ".join(
         f"{m['id']} {m['name']} [{m['summary'].get('class_label')}] tier {m['tier']} v{m['version']} "
