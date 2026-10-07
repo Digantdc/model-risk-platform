@@ -201,3 +201,9 @@ is rated on the failure: M-005 -> NOT VALIDATED, M-019 -> LIMITED. All 31 entrie
 the five-value vocabulary; mrmRatingShort() in app.js already agreed and needed no change.
 Live effect: the estate verdict now reads "2 live, unvalidated M-005 M-010" (was 1) and the
 T2 rung reads LIMITED 7 / NOT VALIDATED 2. Deployed and verified on markets.digantdc.com.
+
+## Symbol clicks → Competitor Analysis (2026-10-07, shipped + deployed)
+Owner ask: a symbol on a model's Outputs (and the pick chips) should open that company's
+Competitor Analysis, not a Markets search. Done in the Cockpit's app.js: mrmOpenCompany routes to
+the Competitor Analysis layer (cvGo) when company.js is on the build and Markets carries the symbol;
+the ▦ Fundamentals search stays as the fallback. Back returns to the hub page. Cockpit commit 890a2cf, app.js ?v=443.
