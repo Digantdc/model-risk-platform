@@ -261,9 +261,10 @@ when it is not an object keyed by model id, or when it is missing while `model_o
 A live run copies the file it loaded to `model_outputs.json.bak` before its first save. Any save that would
 drop a loaded vintage or change any of its pick records is refused. The check is a per-vintage fingerprint
 of the whole pick list, so a pick that lost a field is caught too. To restore, copy the `.bak` (or the latest
-release copy) over the file. Coverage: `entry_close`, `forward` / `forward_basket` and tracking only price
-names in the US panel (`prices()` keeps `universe.csv` region US). NSE (`.NS`) picks therefore carry no
-`entry_close` and are left out of every result, so M-011's "Results by vintage" covers its US picks only.
+release copy) over the file. Coverage: until 2026-10-07 `entry_close`, `forward` / `forward_basket` and tracking priced
+only names in the US panel (`prices()` kept `universe.csv` region US), so NSE (`.NS`) picks carried no `entry_close`
+and were left out of every result. Since schema v4.1 (below) every `universe.csv` symbol is priced on its own market's
+session calendar; picks persisted without an `entry_close` take their first close at or after the snapshot session.
 
 ## schema v3 (2026-09-03) — models AND tools: classification, frequency, outputs_status, registry include, exporter contract
 
@@ -503,3 +504,173 @@ additions are additive; `rating_short` and `counts` keep their meaning.
   recorded on 3 of 33 (M-001, M-021, M-022), 14 High findings open. Eight next-validation dates move
   (M-004, M-005, M-006, M-011, M-012, M-013, M-014, M-016), all now running from their 2026-09-03
   reports. `build_mrm_hub.py --check` output is identical before and after.
+
+## schema v4 (2026-10-07) — the metric standard (`schema_version` stays 3; every key is additive)
+
+Why: the Hub's performance numbers were not comparable (state/METRIC_STANDARD_PROPOSAL.md). Thresholds were
+Moonshot-shaped (+50/+100/+150%) on 10–21-session models, the forward window was open-ended instead of the
+model's horizon, everything was benchmarked to SPY, and outcome_floor read hit150. Now a card DECLARES its class
+and horizon, and the engine measures every pick list at that horizon. Nothing existing changes shape or value:
+a card that declares none of it gets `perf_std.state` "not_measurable" ("perf_class not declared").
+
+### Card keys (all optional; absent = not declared; validate_card.py WARNS, never errors, in this wave)
+| key | shape | notes |
+|---|---|---|
+| `perf_class` | ranker \| classifier \| forecaster \| pricing \| descriptive \| tool | governs the declared key vocabulary |
+| `horizon_sessions` | int ≥ 1 \| null | validated primary horizon in trading sessions; null = no forward claim |
+| `benchmark` | str \| null | the label performance is measured against (live tracking still uses SPY) |
+| `target_return` | float \| null | 1.5 = +150% (Moonshot), 0.10 = a +10% touch model |
+| `summary.features` | [str ≤ 40 chars] ≤ 5 | key features in plain words |
+| `development.period` | {train, test, oos, as_of} | train/test `YYYY-MM→YYYY-MM` (a year alone is accepted), "not stated" (any class), "n/a" (tool only); oos a short label; as_of ISO date |
+| `development.performance.standard` | [≤ 5 rows], first = primary | row = {key, value, unit, ci, vs, window, source, measurable, reason}; numbers only from the model's own record; a metric the record lacks is `{measurable: false, reason}` with value null |
+
+Class key vocabularies live in `policy.json` → `metric_standard.classes` (one source for the validator and the
+engine): ranker rank_ic, excess_h, hit_h, precision_k, n_obs · classifier auc, precision_k, brier, base_rate,
+n_obs · forecaster loss_ratio, dm_p, bias, n_obs · pricing repl_err_median, repl_err_p90, roundtrip_err, n_obs ·
+descriptive coverage_pct, cells_tested, cells_surviving, edge_pp, n_obs · tool (none). Units: "", %, pp, bp, x,
+vol pts, days.
+
+### Entry level (new keys on every model and tool)
+- **`perf_std`** = `{class, h, benchmark, target_return, declared, live, state, reason}`.
+  `declared` = the card's rows with exactly the row keys: keys outside the class vocabulary and repeats are dropped
+  (validate_card warns), at most 5, a row that is not measurable carries value null, `measurable` defaults to
+  "a value is given". `state`, in order: perf_class missing/unknown → `not_measurable`; tool → `n/a`; no pick list
+  (no outputs and no history) → `n/a`; horizon missing / null / not an int → `not_measurable` (reason says which);
+  else `measured` when a vintage has matured, `early` when none has (reason names the first ≈ date), or
+  `not_measurable` when the matured vintages' picks are not in the price panel.
+- **`perf_std.live`** (null unless measured/early) = `{h, vintages_total, vintages_matured, excess_h_mean,
+  excess_h_se, beat_h, hit_h, target_hit_h, ic_h, n_picks, now, vs, basis, declared_basis, vintages_unpriced,
+  next_matures, ic_n}`. Rules: a vintage is matured when the price panel holds the close at session h (h sessions
+  after the snapshot session); ret_h = the name's close at session h (its last close at or before it) / entry − 1,
+  entry as in per-pick tracking; SPY over the same two dates; excess in percentage points. `excess_h_mean` / `_se`
+  = mean and naive s.e. of the per-vintage excess over matured vintages (vintages closer together than h sessions
+  overlap, so the s.e. understates); `beat_h` = share of matured vintages with excess > 0; `hit_h` = share of
+  picks, pooled, with ret_h above SPY's; `target_hit_h` = share whose best close within h reached target_return
+  (a close exactly at the target counts; null without a target); `ic_h` = mean Spearman(score, ret_h) over
+  matured vintages with ≥ 50 scored picks (`ic_n` of them); `now` = {mean_excess, n, beat}, today's open-ended
+  read, the same arithmetic as build_mrm_hub.fwd(); `basis` is always "close→close" (the panel holds closes);
+  `declared_basis` = the basis a declared row's window names ("close→open" on M-023), so a caption can say the
+  live read is a different quantity; `vs` = "SPY".
+- **`outputs_history[].forward_h`** beside `forward` = `{h, matured, n, mean_ret, median_ret, spy_ret, excess (pp),
+  hit, target_hit, ic, matures}`; `forward_basket_h` beside `forward_basket` (same shape, core basket; null without
+  one). Both null when the card declares no horizon. `matures` = the date of session h on the pick's market calendar
+  (the latest market's when a list spans several), estimated on the NYSE holiday calendar (US names) or weekdays
+  (other markets) while the vintage is young. The open-ended `forward` blocks are untouched.
+- **`scorecard`** = the Scorecard page's compact row: `{id, cls, class, method, features[≤5], inputs[≤4 data_sources
+  names], period{train,test,oos}, horizon_sessions, horizon_text, universe, tier, rating (summary.rating_class),
+  rating_full, stage, freq (scoring bucket, = build_mrm_cards.freq_bucket), primary, secondary[≤2], live, state,
+  headline, monitoring{psi_max, alerts_n, sev}, as_of (development.period.as_of, else validation.date, else
+  created), publishes_list}`. primary / secondary = declared[0] / [1:3] without `source`; with nothing declared,
+  primary = {key: null, measurable: false, reason: "perf_class not declared" | "tool: no metric" | "no metric
+  declared"}. `headline` = "declared" (primary has a number) | "live" (state measured/early) | "none".
+- **`outputs.as_of_ts`** (only when present): an exporter stamp with a time ("2026-10-06T20:35:05+00:00", M-023) is
+  kept here and `outputs.as_of` / the vintage date is its own date part. Before this, pd.Timestamp of it raised
+  TypeError against the tz-naive price panel and stopped the 2026-10-07 close run's engine step.
+
+### Triggers (policy.json 1.2)
+`outcome_floor` (`triggers[].measure`): once the card declares horizon_sessions, every persisted vintage is a
+cohort; when its `forward_basket_h` (else `forward_h`) has matured, its hit rate is target_hit_h (target declared)
+or hit_h, against the panel's `outcome.hit_rate_floor`, 3 consecutive matured cohorts as before. The engine
+rewrites `monitoring_v2.outcome.matured_cohorts` / `n_vintages` / `next_measurable` and adds `outcome.measure`.
+A card without horizon_sessions keeps the legacy reading (hit150, point to latest close).
+
+### Builders (cockpit)
+- `mrm_hub.json` entries gain **`fwd_h`** = {n, mean_excess, beat, h} beside `fwd`, read from the matured
+  forward_h rows with the same outputs gate as fwd (null when nothing has matured). self_checks WARN when fwd_h
+  or fwd do not tie to the engine's perf_std.live / live.now.
+- `mrm_cards.json` entries gain **`std`** (= perf_std, exactly STD_KEYS) and **`score`** (= scorecard, exactly
+  SCORE_KEYS, rows trimmed to ROW_KEYS); a feed without them gives the not-measurable shape. Self-check 6: score
+  primary/secondary = std.declared[0]/[1:3] and score.state/live = std's. Self-check 7: std.live ties to the hub's
+  fwd_h (n, mean excess, h) and live.now = fwd. Size target 300 → 380 KB (std + score add ~66 KB raw, ~12 KB gzip).
+
+### Commands (v4)
+    python3 pipeline/engine_models.py --out /tmp/feed.json                     # scratch feed (the history is not written)
+    python3 pipeline/engine_models.py --overlay OV.json --out /tmp/feed.json   # dry-run card edits, {id: {card keys}}
+    python3 pipeline/validate_card.py <MODEL_CARD.json>                        # v4 findings are warnings
+
+Measured 2026-10-07 (scratch, all 34 cards declaring the standard): engine 7.7 s (baseline 7.8 s). Live read
+measured for M-007, M-008, M-011, M-021; early for M-001, M-005, M-022, M-023; n/a for the other 15 models
+(no pick list) and the 11 tools. Against the pre-v4 engine on the same inputs, the only differences outside the
+new keys are policy version/effective/changelog and M-001's outcome cohorts (now its engine vintages at 252
+sessions; first ≈ 2027-09-02, was the panel's 2027-09-01).
+
+### schema v4.2 (2026-10-08) — metric standard v2: six keys, two derived rows (additive; `metric_standard.version` 2)
+(Numbered v4.2 because v4.1, the every-market section below, landed first.)
+- **Vocabulary** (`policy.json` → `metric_standard`): classifier += `gini`, `ks`, `bss`, `recall_k`, `f1_k` (after brier,
+  before base_rate); ranker += `icir` (after rank_ic). Labels Gini · KS · Brier skill · Recall@k · F1@k · ICIR; bss, ks,
+  recall_k and f1_k are in "%", gini and icir unitless. ICIR = mean IC / s.d. of IC across formation dates (M-022 v2:
+  0.0244 / 0.1371 = 0.18). `max_rows` 5 → 6 (M-022 declares rank_ic, icir, excess_h, hit_h, precision_k, n_obs).
+- **Derived rows** (`engine_models.derived_rows`, classifiers only): appended to `perf_std.declared` AFTER the card's own
+  rows, not counted against max_rows, skipped when the card declares the key itself; exactly the row keys, measurable
+  true, `vs` 0 (a coin flip / the base-rate forecast), `window` = the source row's, `source` starts "derived:".
+  - `gini` = round(2·AUC − 1, 4) from a measurable auc row; `ci` = [2·lo − 1, 2·hi − 1] when the auc row has one.
+  - `bss` = round(100·(1 − Brier / b0), 1) %, ci null; b0 = the brier row's numeric `vs`, else p·(1 − p) from a
+    measurable base_rate row (a "%" value / 100). The source text names b0 (4 dp) and where it came from.
+- `scorecard.primary` stays declared[0] and `secondary` declared[1:3], so a derived row reaches the secondary tiles only
+  when the card declares fewer than three rows; build_mrm_cards self-check 6 is unchanged.
+
+### schema v4.3 (2026-10-08) — metric standard v3: lift, decile spread, overlap-corrected s.e., list turnover (additive; `metric_standard.version` 3)
+- **Vocabulary** (policy 1.4): classifier += `lift_k` (after precision_k); ranker += `spread_h` (after excess_h) and
+  `lift_k` (after precision_k). Labels Lift@k (unit "×", added to `units`) · Decile spread (unit "pp"). `max_rows` 6 → 7
+  (M-022 declares rank_ic, icir, excess_h, spread_h, hit_h, precision_k, n_obs).
+- **`spread_h`** = mean forward return of the top score decile minus the bottom decile at the card's horizon, in pp; any
+  benchmark cancels in the difference, so `vs` is 0. M-022: deciles of its y21 label (21-session return from the next
+  open, demeaned within market and date, %) pooled over 486 US formation dates 2016–25: 0.654 − (−0.348) = 1.00 pp.
+- **Derived `lift_k`** (`derived_rows`, any class whose vocabulary has precision_k and lift_k): round(p / b, 1) "×" from a
+  measurable precision_k row (p in %); b = the row's numeric `vs`, else the first "base N%" / "base rate: N %" in a text
+  `vs`; no row when neither, or b ≤ 0, or the card declares lift_k. ci null, `vs` 1 (= no better than random), window =
+  the precision row's, source "derived: precision@k ÷ base rate (base b% from the precision row)"; appended after
+  gini/bss. M-001 17.94 / 2.43 = 7.4×, M-012 87.6 / 62.2 = 1.4×, M-020 29.23 / 13.46 = 2.2×.
+- **`perf_std.live` s.e.** `excess_h_se` = Newey–West (Bartlett) s.e. of the mean of the matured vintages' excess in date
+  order: γ_j = (1/n) Σ_{t>j} (x_t − m)(x_{t−j} − m), lrv = γ_0 + 2 Σ_{j≤L} (1 − j/(L+1)) γ_j, se = √(lrv / n), with
+  L = max(0, ⌈h / step⌉ − 1) and step = the modal gap between consecutive matured vintages in sessions (calendar days ×
+  5/7, rounded, min 1: weekends only, holidays ignored). It is the naive sd/√n when L = 0 (lists do not overlap),
+  n < L + 3, lrv ≤ 0, or the corrected figure is below the naive one (overlap can only widen the error on average, so
+  a smaller Newey–West figure is small-sample noise). New keys: `excess_h_se_naive` (always), `se_method`
+  "newey-west" | "naive" (null when there is no s.e.), `se_lag` (L when newey-west, else null), `se_note` (plain
+  English). Both understate the true error at small n (simulated at n = 14, L = 9: naive ≈ 0.23×, Newey–West ≈ 0.32×
+  the true s.d. of the mean), so a live mean stays descriptive until n is several times L.
+- **List turnover** (`perf_std.live`, rankers and classifiers) is a NEUTRAL metric: neither a high nor a low value is
+  better. Vintages with picks in date order; modal gap in calendar days (ties → smallest); a consecutive pair counts when
+  its gap is within 0.5–1.5× the modal gap and both lists hold ≥ 5 symbols (all picks, basket ignored): 1 − |prev ∩ cur|
+  / |cur|. `turnover` = median × 100, whole %, null below 3 pairs; `turnover_n` pairs used; `turnover_step` the modal gap
+  in sessions (same 5/7 rule); `turnover_reason` null | "lists under 5 names" | "fewer than 3 comparable pairs" |
+  "one vintage" | "no vintage" | "not computed for a <class>".
+  `turnover_k` = 20 when the lists exceed 100 names (a whole-universe score): each list's top 20 by rank (list order
+  when ranks are absent) is what gets compared; null otherwise.
+- Ties: build_mrm_hub `fwd_h` and build_mrm_cards self-check 7 compare vintages_matured and excess_h_mean, never the
+  s.e.; self-checks 7/7 on the 2026-10-08 scratch feed.
+
+## schema v4.1 (2026-10-07) — every market priced (`schema_version` stays 3; additive)
+
+Why: `prices()` kept `universe.csv` region US, so a non-US pick carried no `entry_close` and dropped out of every forward
+number. M-001 v5 scores all 22 Cockpit markets (369 of its 556 persisted picks are non-US; its 2026-10-06 core basket
+had no US name, so `forward_basket` was null), M-022 has India/Korea shadow lists and M-011's NSE names were blank.
+
+- **Price panel.** Every `universe.csv` symbol's closes (16.6k names), one column per symbol, from
+  `PANEL_LOOKBACK_DAYS` (400) calendar days before the earliest persisted vintage (nothing reads a close before a
+  snapshot's pad session; the floor keeps the panel near 60 MB). Each market is tracked on its own **session
+  calendar** = the panel dates on which any of its names closed, so a US holiday on which Asia trades is not a US
+  session and session h for a Tokyo pick is Tokyo's h-th session. The US calendar is exactly the old panel's index,
+  so US-only vintages read identically (verified 2026-10-07: every M-005/007/008/021/022/023 forward block and tracking
+  row byte-identical apart from the new keys). Engine 7.7 s → 4.2 s, peak RSS 2.8 GB → 1.3 GB.
+- **A pick's market** = its persisted `market` (new picks carry it when the outputs table has a `market` column, as
+  M-001 v5 does), else its symbol's `universe.csv` region. A market the panel has not seen since the snapshot (China
+  over Golden Week) leaves its picks unpriced (no `forward` contribution, no tracking row) until it reopens; the
+  snapshot session is then the market's last session at or before the vintage date, the close the model actually saw.
+- **`entry_close`** at persistence = the close at the pick's market's last session at or before `outputs.as_of`.
+  Picks persisted before v4.1 without one take their first close at or after that session (the same value when the
+  name traded that day); stored pick records are never edited.
+- **`forward` / `forward_basket`** (same keys as before, plus one): each pick from its market's snapshot session to
+  that market's latest session; `spy_ret` = SPY from its last close at or before the vintage date to its last close at
+  or before the latest of those sessions (SPY stays the stated benchmark for every pick); `ew_universe_ret` = each
+  pick's own market's equal-weight universe return (names with a close on both dates), pick-weighted across markets;
+  **`markets`** = `{market: {n, ew_universe_ret}}`, the per-market pieces (`"unknown"` for a symbol without a region).
+  `days` = latest session − earliest snapshot session across the list's markets.
+- **`forward_h` / `forward_basket_h`**: ret_h / target_hit per pick on its own market's sessions; `spy_ret` = the mean
+  of SPY's return over each pick's two dates (one value for a one-market list), `hit` = each pick against SPY over its
+  own two dates; a list has `matured` when every market in it has, `matures` = the latest market's date.
+- **Tracking rows** gain `market`; dates (`entry_date`, `last_date`, `hi_since_date`, `lo_since_date`, `days_since`)
+  are the slot's own market's.
+- UI: "Results by vintage" explains EW univ as the picks' own-market universe; the Picks cell's hover lists the
+  priced count per market and the EW cell's hover the per-market pieces when a list spans several.

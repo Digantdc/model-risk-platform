@@ -1,4 +1,4 @@
-# Model Tiering & Lifecycle Policy — personal trading-model platform (v1.1, 2026-09-03)
+# Model Tiering & Lifecycle Policy — personal trading-model platform (v1.2, 2026-10-07)
 
 Aligned to SR 26-2 (Federal Reserve, Apr 2026, successor to SR 11-7): validation and review
 intensity scale with **materiality** and **complexity**; cadence is risk-driven rather than a
@@ -72,7 +72,8 @@ inventory, models listed first. Reasoning and worked examples: `docs/MODEL_VS_TO
 | 4 | annual (≤12m) | 36 months or on trigger | annual / on trigger | light (documentation + benchmark) |
 
 **Triggers that pull cadence forward regardless of tier:** score/feature PSI > 0.25 in any month
-or > 0.10 sustained 3 months; realized top-decile hit rate below the validated floor for 3
+or > 0.10 sustained 3 months; realized hit rate at the card's declared horizon (`target_hit_h` when a
+`target_return` is declared, else `hit_h`, the share of picks beating the benchmark; v1.2) below the validated floor for 3
 consecutive matured cohorts; a High observation opened; material change to data source,
 universe, label, or feature set; regime gate closed > 6 months (re-validate before re-opening).
 
@@ -97,3 +98,29 @@ retrain cutoff; each version records its metrics, cutoff and validation status. 
 FIT FOR PURPOSE · FIT FOR LIMITED USE / RELIABLE WITH CONDITIONS · NOT RELIABLE.
 Observation severity: High = changes how outputs are used; Medium = materially qualifies,
 bounded impact; Low = documentation/robustness.
+
+## 8. Performance metric standard (v1.4, 2026-10-08; machine form: `pipeline/policy.json` → `metric_standard`)
+
+One number cannot compare a forecaster with a ranker, so every entry carries one **spine** (rating, horizon, sample, as-of,
+measurable-since) and one **class block**. The card declares `perf_class`, `horizon_sessions`, `benchmark`, `target_return`,
+`summary.features`, `development.period` and `development.performance.standard` (≤7 rows, first row = primary metric):
+
+| Class | Declared keys (primary first) | Live read (engine, pick-publishing entries only) |
+|---|---|---|
+| ranker | rank_ic · icir · excess_h · spread_h · hit_h · precision_k · lift_k · n_obs | excess vs SPY at h ± s.e. (Newey–West when lists overlap), beat share, hit_h, target_hit_h, IC when the full score is persisted, list turnover (neutral) |
+| classifier | auc · precision_k · lift_k · brier · gini · ks · bss · recall_k · f1_k · base_rate · n_obs | same live block when the model publishes picks |
+| forecaster | loss_ratio (vs naive) · dm_p · bias · n_obs | none |
+| pricing | repl_err_median · repl_err_p90 · roundtrip_err · n_obs | none |
+| descriptive | coverage_pct · cells_tested · cells_surviving · edge_pp · n_obs | none |
+| tool | none | freshness, coverage, run state |
+
+Rules: numbers come only from the model's own development/validation record, with a `source`; a metric the record lacks is
+`measurable: false` with a reason, never a blank or a guess; the live read is close→close at `horizon_sessions` sessions after the
+snapshot close (the open-ended "now" read is kept beside it); a vintage counts as matured only after h sessions of closes.
+Since v1.3 the engine also derives two classifier rows from the card's own numbers, shown after the declared rows: Gini
+(2·AUC − 1) from the auc row and Brier skill (1 − Brier / base-rate Brier) from the brier row and its base rate. The Model
+Hub's Scorecard segment (`#mrm/scorecard`) renders the spine and the class block for all entries.
+Since v1.4 Lift@k (precision@k ÷ base rate, in ×) is derived the same way from a precision row that names its base rate.
+A ranker may declare the decile spread (top-decile minus bottom-decile mean return at h, in pp).
+The live excess s.e. is Newey–West when lists closer than h sessions apart overlap; the naive s.e. is kept beside it.
+List turnover (the median share of each list that is new against the previous one) is shown as a neutral figure: neither high nor low is better.

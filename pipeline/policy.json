@@ -1,6 +1,6 @@
 {
- "version": "1.1",
- "effective": "2026-09-03",
+ "version": "1.4",
+ "effective": "2026-10-08",
  "note": "Single source of the tiering matrix, cadence table, definitions and monitoring triggers. Lifted out of engine_models.py so the policy is data, not code; docs/MODEL_TIERING_POLICY.md is the prose of the same object and must be edited with it.",
  "materiality_levels": [
   "High",
@@ -146,7 +146,8 @@
    "threshold": null,
    "consecutive": 3,
    "rule": "Realised top-k hit rate below the validated floor for 3 consecutive matured cohorts. The floor comes from the model's own monitoring panel (outcome.hit_rate_floor); a cohort counts only once it reaches its label horizon.",
-   "action": "Re-validate: the edge measured at development is no longer being delivered."
+   "action": "Re-validate: the edge measured at development is no longer being delivered.",
+   "measure": "schema v4 (2026-10-07): once the card declares horizon_sessions, a cohort is a persisted vintage whose forward_basket_h (else forward_h) has matured, and its hit rate is target_hit_h when the card declares target_return, else hit_h. A card without horizon_sessions keeps the legacy reading: hit150 of the panel's matured cohorts, point to latest close."
   },
   {
    "id": "open_high_observation",
@@ -182,6 +183,144 @@
    "action": "Commission the re-validation; the current rating cannot be relied on past its cadence."
   }
  ],
+ "metric_standard": {
+  "version": 3,
+  "effective": "2026-10-08",
+  "note": "Schema v4 (MODELS_SCHEMA.md). A card declares perf_class, horizon_sessions, benchmark, target_return, summary.features, development.period and development.performance.standard. The class governs which keys a declared row may use; the first row is the primary metric. Numbers come only from the model's own development/validation record, and a metric the record lacks is {measurable: false, reason}. validate_card.py checks these fields as warnings in this wave; engine_models.py drops rows whose key is not in the class vocabulary. Version 2 (2026-10-08) adds gini, ks, bss (Brier skill), recall_k and f1_k for classifiers and icir for rankers, raises max_rows to 6, and has the engine append two derived rows after the declared ones (gini = 2·AUC − 1 from an auc row; bss = 1 − Brier / base-rate Brier from a brier row with its vs or a base_rate row), never counted against max_rows and never duplicating a declared key. Version 3 (2026-10-08) adds lift_k (classifier and ranker; the engine also derives it as precision@k ÷ base rate when a precision_k row names its base rate in vs) and spread_h (ranker: top-decile minus bottom-decile mean return at the horizon, pp), raises max_rows to 7, and adds to perf_std.live an overlap-corrected (Newey–West) excess_h_se beside the naive one and list turnover, a neutral metric with no better direction.",
+  "classes": {
+   "ranker": {
+    "label": "Ranker / pick list",
+    "keys": [
+     "rank_ic",
+     "icir",
+     "excess_h",
+     "spread_h",
+     "hit_h",
+     "precision_k",
+     "lift_k",
+     "n_obs"
+    ]
+   },
+   "classifier": {
+    "label": "Classifier / probability",
+    "keys": [
+     "auc",
+     "precision_k",
+     "lift_k",
+     "brier",
+     "gini",
+     "ks",
+     "bss",
+     "recall_k",
+     "f1_k",
+     "base_rate",
+     "n_obs"
+    ]
+   },
+   "forecaster": {
+    "label": "Forecaster",
+    "keys": [
+     "loss_ratio",
+     "dm_p",
+     "bias",
+     "n_obs"
+    ]
+   },
+   "pricing": {
+    "label": "Pricing / arithmetic",
+    "keys": [
+     "repl_err_median",
+     "repl_err_p90",
+     "roundtrip_err",
+     "n_obs"
+    ]
+   },
+   "descriptive": {
+    "label": "Descriptive / context",
+    "keys": [
+     "coverage_pct",
+     "cells_tested",
+     "cells_surviving",
+     "edge_pp",
+     "n_obs"
+    ]
+   },
+   "tool": {
+    "label": "Tool",
+    "keys": []
+   }
+  },
+  "key_labels": {
+   "rank_ic": "Rank IC",
+   "excess_h": "Excess return at horizon",
+   "hit_h": "Beat-benchmark rate at horizon",
+   "precision_k": "Precision at k",
+   "n_obs": "Observations",
+   "auc": "AUC",
+   "brier": "Brier score",
+   "base_rate": "Base rate",
+   "loss_ratio": "Loss vs naive",
+   "dm_p": "Diebold-Mariano p",
+   "bias": "Bias",
+   "repl_err_median": "Replication error (median)",
+   "repl_err_p90": "Replication error (p90)",
+   "roundtrip_err": "Round-trip error",
+   "coverage_pct": "Coverage",
+   "cells_tested": "Cells tested",
+   "cells_surviving": "Cells surviving",
+   "edge_pp": "Edge vs control",
+   "gini": "Gini",
+   "ks": "KS",
+   "bss": "Brier skill",
+   "recall_k": "Recall@k",
+   "f1_k": "F1@k",
+   "icir": "ICIR",
+   "lift_k": "Lift@k",
+   "spread_h": "Decile spread"
+  },
+  "units": [
+   "",
+   "%",
+   "pp",
+   "bp",
+   "x",
+   "×",
+   "vol pts",
+   "days"
+  ],
+  "row_keys": [
+   "key",
+   "value",
+   "unit",
+   "ci",
+   "vs",
+   "window",
+   "source",
+   "measurable",
+   "reason"
+  ],
+  "max_rows": 7,
+  "max_features": 5,
+  "feature_chars": 40,
+  "period_format": "train/test: YYYY-MM→YYYY-MM, or \"not stated\" (any class), or \"n/a\" (a tool); oos: a short label such as \"walk-forward yearly\", \"holdout\" or \"none\"; as_of: YYYY-MM-DD",
+  "live": {
+   "benchmark": "SPY",
+   "matured": "the price panel holds the close at session h (h sessions after the snapshot session)",
+   "ret_h": "the name's close at session h (its last close at or before it) / entry close - 1; entry as in per-pick tracking",
+   "excess_h": "mean ret_h minus SPY over the same two dates, in percentage points; live = mean and s.e. over matured vintages (excess_h_se: Newey–West on the vintage series in date order, L = ceil(h / step) − 1 lags, when lists closer than h sessions apart overlap; naive when L = 0, n < L + 3, the long-run variance is not positive, or the corrected figure is below the naive one; excess_h_se_naive always; se_method, se_lag, se_note say which)",
+   "hit_h": "share of picks, pooled over matured vintages, whose ret_h beat SPY's",
+   "target_hit_h": "share of picks whose best close within h sessions reached target_return; null without a target",
+   "ic_h": "mean, over matured vintages with at least ic_min_picks scored picks, of Spearman(score, ret_h)",
+   "ic_min_picks": 50,
+   "turnover": "neutral (no better direction): median over consecutive lists (gap within 0.5–1.5× the modal gap, both ≥ 5 names, ≥ 3 pairs) of 1 − |prev ∩ cur| / |cur|, whole %; turnover_n pairs, turnover_step the modal gap in sessions (calendar days × 5/7, rounded, min 1), turnover_reason when null",
+   "states": {
+    "measured": "at least one matured vintage",
+    "early": "publishes picks, none matured yet",
+    "not_measurable": "class or horizon not declared, or the matured picks are not priced",
+    "n/a": "a tool, or an entry that publishes no pick list"
+   }
+  }
+ },
  "regulations": [
   {
    "jurisdiction": "US",
@@ -320,7 +459,10 @@
  "guidance_doc": "https://github.com/Digantdc/model-risk-platform/blob/main/docs/MRM_GUIDANCE.md",
  "changelog": [
   "1.0 (2026-09-02): tier matrix, cadence, definitions, PSI bands, triggers lifted out of the engine.",
-  "1.1 (2026-09-03): classification_test (model vs tool), regulations[] placeholder + row shape, verification note."
+  "1.1 (2026-09-03): classification_test (model vs tool), regulations[] placeholder + row shape, verification note.",
+  "1.2 (2026-10-07): metric_standard (perf_class key vocabularies, units, live rules) for the schema-v4 metric standard; outcome_floor measures target_hit_h / hit_h at the card's horizon_sessions (legacy hit150 for a card without one).",
+  "1.3 (2026-10-08): metric_standard v2 — classifier keys gini, ks, bss, recall_k, f1_k; ranker key icir; max_rows 6; engine-derived gini and bss rows appended after the declared rows.",
+  "1.4 (2026-10-08): metric_standard v3 — lift_k (classifier, ranker; engine-derived as precision@k ÷ base rate) and spread_h (ranker, decile spread in pp); unit ×; max_rows 7; perf_std.live gains a Newey–West excess_h_se (naive kept as excess_h_se_naive) and list turnover (neutral)."
  ],
  "regulations_source": "docs/MODEL_VS_TOOL_AND_REGULATIONS.md §3 (Sep 2026 snapshot, research lane); url = primary source from §5, null where §5 lists none (Australia)."
 }

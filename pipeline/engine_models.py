@@ -54,6 +54,32 @@ then kept only the current vintage. Now a history that exists but does not parse
 its .bak exists, stops the run before anything is written (exit 3). Each live run keeps the file it loaded as
 model_outputs.json.bak, and no save may drop a loaded vintage or change any of its pick records.
 
+Metric standard (2026-10-07, MODELS_SCHEMA.md "schema v4"; `schema_version` stays 3 because every key is additive).
+A card may declare perf_class, horizon_sessions, benchmark, target_return, summary.features, development.period and
+development.performance.standard (vocabulary: policy.json `metric_standard`). Each entry then gains:
+  * `perf_std`: the declared rows (validated, unknown keys dropped) and a LIVE read locked to the card's horizon:
+    per vintage, the close at session h against the snapshot entry, and SPY over the same two dates;
+  * `outputs_history[].forward_h` (+ `forward_basket_h`) beside `forward`, and `scorecard`, the compact UI row;
+  * outcome_floor reads target_hit_h (target declared) or hit_h of matured cohorts once the card declares a
+    horizon; a card without one keeps the legacy point-to-latest hit150.
+A card that declares none of it gets perf_std.state "not_measurable" ("perf_class not declared"); nothing else moves.
+v2 (2026-10-08): classifier keys gini, ks, bss, recall_k, f1_k and ranker key icir join the vocabulary, and
+derived_rows() appends gini (2·AUC − 1) and bss (1 − Brier / base-rate Brier) after a classifier's declared rows,
+worked out from the card's own auc / brier / base_rate numbers (no new data; declared[0] stays the primary).
+v3 (2026-10-08, MODELS_SCHEMA.md "schema v4.3"): lift_k (classifier, ranker) and spread_h (ranker) join the vocabulary;
+derived_rows() also appends lift_k = precision@k ÷ base rate when a precision_k row names its base rate; perf_std.live
+gains an overlap-corrected (Newey–West) excess_h_se beside the naive one, and list turnover (a neutral metric).
+
+Every market priced (2026-10-07, MODELS_SCHEMA.md "schema v4.1"). The price panel held universe.csv region US only, so a
+non-US pick (M-001 v5 scores all 22 Cockpit markets, M-022's India/Korea shadow lists, M-011's NSE names) carried no
+entry_close and dropped out of every forward number. Now the panel holds every universe.csv symbol from 400 calendar
+days before the earliest persisted vintage, and each market is tracked on its own session calendar (the dates on which
+any of its names closed): session h for a Tokyo pick is Tokyo's h-th session, and a US holiday on which Asia trades is
+not a US session. SPY stays the stated benchmark for every pick. `forward.ew_universe_ret` is each pick's own market's
+equal-weight universe return, pick-weighted across markets, the pieces in `forward.markets`. New picks persist `market`
+when the source table carries one; older picks take their symbol's universe.csv region. US-only vintages read exactly
+as before (the US calendar is the old panel's index).
+
 Usage:
     python3 pipeline/engine_models.py                      # write the real feed
     python3 pipeline/engine_models.py --test-breach /tmp/x.json
@@ -61,20 +87,25 @@ Usage:
         path — proves the trigger→alert path end to end without touching the live feed.
     python3 pipeline/engine_models.py --registry R.json --out OUT.json
         run against a scratch registry/output, e.g. to dry-run a new or broken card.
+    python3 pipeline/engine_models.py --overlay OV.json --out OUT.json
+        dry-run card edits without touching a card: OV.json = {id: {card keys}}, deep-merged in memory
+        (scratch runs only), e.g. to preview the schema-v4 fields before the cards carry them.
 
 Paths: registry paths are relative to the projects root (the folder the repos are cloned beside).
     MRM_PROJECTS_ROOT   that folder (default: the registry's `root`, ".." = the parent of this repo)
     DASHBOARD_ROOT      the cockpit folder the feed is written into (default: <projects root>/<registry `dashboard`>)
 """
-import glob, hashlib, json, os, re, shutil, sys
+import glob, hashlib, json, math, os, re, shutil, sys
 from datetime import date, datetime
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 
 SCHEMA_VERSION = 3      # v3 (2026-09-03): classification / frequency / outputs_status / registry include
+                        # (v4 2026-10-07, the metric standard, is additive: the number stays 3 — MODELS_SCHEMA.md)
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from validate_card import validate_card, status_kind      # noqa: E402  (needs HERE on the path first)
+from validate_card import validate_card, status_kind, metric_standard      # noqa: E402  (needs HERE on the path first)
 ARGS = sys.argv[1:]
 
 def _nan_safe(o):
@@ -102,6 +133,7 @@ DATA = os.path.join(DASH, "data"); WEB = os.path.join(DASH, "web", "data")
 TEST_BREACH = "--test-breach" in ARGS or os.environ.get("MRM_TEST_BREACH") == "1"
 OUT_PATH = _arg("--out") or _arg("--test-breach")
 SCRATCH = bool(OUT_PATH)            # a run with an explicit --out never rewrites persisted state
+OVERLAY_PATH = _arg("--overlay")    # scratch-only card overlay (see card_overlay)
 TODAY = pd.Timestamp(date.today())
 
 # policy as data (item 24): the tier matrix, cadence table, definitions and triggers live in
@@ -546,11 +578,13 @@ def alerts_for(m, triggers):
                     "text": f"{m.get('name')}: {t.get('name')} — {t.get('note') or t.get('value')}"})
     return out
 
-def fill_outcome(panel, m):
+def fill_outcome(panel, m, sc=None):
     """The monitoring panel states the floor and lists the vintages; only the engine holds the
-    price panel, so it is the engine that says whether a matured cohort cleared the floor."""
+    price panel, so it is the engine that says whether a matured cohort cleared the floor.
+    Schema v4: once the card declares horizon_sessions (`sc`), _fill_outcome_h reads the cohorts at h."""
     oc = (panel or {}).get("outcome")
     if not isinstance(oc, dict): return
+    if sc and sc.get("h"): return _fill_outcome_h(oc, m, sc)
     floor = oc.get("hit_rate_floor")
     hist = {h["date"]: h for h in (m.get("outputs_history") or [])}
     for c in oc.get("matured_cohorts") or []:
@@ -563,17 +597,94 @@ def fill_outcome(panel, m):
         c["basis"] = "point-to-latest-close hit rate of the persisted basket"
 
 # ---------------- price panel (loaded once, lazily) ----------------
+"""Closes for every universe.csv symbol (22 markets since 2026-10-07; region US only before), one column per symbol on
+the union of the markets' sessions, from PANEL_LOOKBACK_DAYS before the earliest persisted vintage: nothing reads a
+close before a snapshot's own pad session, and the floor keeps the panel near 60 MB instead of 1 GB (16.6k names ×
+30 years). Each market is tracked on its own calendar, the sessions on which any of its names closed, so a US holiday
+on which Asia trades is not a US session and session h for a Tokyo pick is Tokyo's h-th session. US names read
+exactly as before: the US calendar IS the old panel's index. SPY (benchmarks.parquet) is the stated benchmark for
+every pick, read over the same two dates as the pick's market."""
 _px = {}
+PANEL_LOOKBACK_DAYS = 400
+
+def _panel_floor():
+    """The first calendar day the panel needs: PANEL_LOOKBACK_DAYS before the earliest persisted vintage (before
+    today when the history is empty): room for every vintage's pad session and for a newly onboarded card's stamp."""
+    first = min((str(r.get("date"))[:10] for rows in history().values() if isinstance(rows, list)
+                 for r in rows if isinstance(r, dict) and r.get("date")), default=date.today().isoformat())
+    return pd.Timestamp(first) - pd.Timedelta(days=PANEL_LOOKBACK_DAYS)
+
 def prices():
+    """(wide, spy): wide = sessions × universe symbols of closes, spy = SPY's closes. markets() holds the per-market
+    calendars; _px["market"] maps each symbol to its universe.csv region."""
     if "wide" not in _px:
-        uni = pd.read_csv(os.path.join(DATA, "universe.csv"))
-        us = set(uni[uni.region == "US"].symbol)
-        p = pd.read_parquet(os.path.join(DATA, "ohlcv.parquet"), columns=["symbol", "date", "close"])
-        p = p[p.symbol.isin(us)]
-        _px["wide"] = p.pivot(index="date", columns="symbol", values="close").sort_index()
+        uni = pd.read_csv(os.path.join(DATA, "universe.csv"), usecols=["symbol", "region"], dtype=str)
+        uni = uni.dropna(subset=["symbol"]).drop_duplicates("symbol")
+        t = pq.read_table(os.path.join(DATA, "ohlcv.parquet"), columns=["symbol", "date", "close"],
+                          filters=[("date", ">=", _panel_floor())])
+        sym = t.column("symbol").dictionary_encode().unify_dictionaries().combine_chunks()
+        syms = np.asarray(sym.dictionary.to_pylist(), dtype=object)
+        days = t.column("date").to_numpy().astype("datetime64[D]")           # session dates (the stamps are midnight)
+        udays, di = np.unique(days, return_inverse=True)
+        W = np.full((len(udays), len(syms)), np.nan)
+        W[di, sym.indices.to_numpy().astype(np.intp)] = t.column("close").to_numpy(zero_copy_only=False)
+        keep = uni.symbol.isin(set(syms))
+        _px["wide"] = pd.DataFrame(W, index=pd.DatetimeIndex(udays), columns=syms).reindex(columns=uni.symbol[keep].tolist())
+        _px["market"] = {s: (r if isinstance(r, str) and r else None) for s, r in zip(uni.symbol[keep], uni.region[keep])}
         b = pd.read_parquet(os.path.join(DATA, "benchmarks.parquet"), columns=["symbol", "date", "close"])
         _px["spy"] = b[b.symbol == "SPY"].set_index("date").close.sort_index()
     return _px["wide"], _px["spy"]
+
+def markets():
+    """({market: DatetimeIndex of its sessions}, {market: column positions}) for the loaded panel, cached per panel.
+    A market's sessions are the panel dates on which any of its names closed. Symbols without a universe.csv region
+    (a synthetic test panel) form the None market, whose calendar is the whole index; _px["A"] is the panel's array."""
+    wide, _ = prices()
+    if _px.get("cal_for") is not wide:
+        mk = _px.get("market") or {}
+        reg = [mk.get(s) for s in wide.columns]
+        ok = wide.notna().to_numpy()
+        cal, cols = {}, {}
+        for m in sorted({x for x in reg if x is not None}):
+            c = np.flatnonzero([x == m for x in reg])
+            cal[m], cols[m] = wide.index[ok[:, c].any(axis=1)], c
+        cal[None], cols[None] = wide.index, np.flatnonzero([x is None for x in reg])
+        _px.update(cal=cal, cols=cols, cal_for=wide, A=wide.to_numpy())
+    return _px["cal"], _px["cols"]
+
+def _pick_market(p, mk):
+    """The pick's own `market` (persisted since 2026-10-07 when the source table carries one), else its symbol's
+    universe.csv region, else None (the whole-panel calendar)."""
+    m = p.get("market") if isinstance(p, dict) else None
+    return m if isinstance(m, str) and m else mk.get(p["symbol"] if isinstance(p, dict) else p)
+
+def _groups(picks):
+    """(column positions per pick, -1 when unpriced; {market: pick positions}) — the priced picks grouped by the
+    market whose calendar tracks them (a market the panel does not know falls back to the symbol's region, then None)."""
+    wide, _ = prices(); cal, _ = markets(); mk = _px.get("market") or {}
+    col = wide.columns.get_indexer([p["symbol"] if isinstance(p, dict) else p for p in picks])
+    g = {}
+    for k in np.flatnonzero(col >= 0):
+        m = _pick_market(picks[k], mk)
+        if m not in cal: m = mk.get(picks[k]["symbol"] if isinstance(picks[k], dict) else picks[k])
+        g.setdefault(m if m in cal else None, []).append(int(k))
+    return col, {m: np.asarray(ks, dtype=int) for m, ks in g.items()}
+
+def snapshot_closes(picks, as_of):
+    """One value per pick: its close at its market's last session at or before `as_of` (the price the model saw) —
+    a float, None when the name had no bar that session, False when the panel does not price the symbol or the
+    date predates its calendar (the key is then left off the pick, as before)."""
+    wide, _ = prices(); cal, _ = markets(); A = _px["A"]
+    col, groups = _groups(picks)
+    out = [False] * len(picks)
+    for m, ks in groups.items():
+        i0 = cal[m].get_indexer([pd.Timestamp(as_of)], method="pad")[0]
+        if i0 < 0: continue
+        r = wide.index.get_loc(cal[m][i0])
+        for k in ks:
+            v = A[r, col[k]]
+            out[k] = None if np.isnan(v) else round(float(v), 4)
+    return out
 
 # ---------------- snapshot history (read once, written once) ----------------
 """data/model_outputs.json holds every vintage's pick list and entry closes, and nothing else has a
@@ -647,29 +758,47 @@ def save_history():
     write_json_atomic(HIST_PATH, _hist["h"], indent=0)
 
 def forward_perf(picks, start):
-    """Return performance of a pick list from `start` to the latest close."""
-    wide, spy = prices()
+    """Point-to-latest performance of a pick list. Each pick runs from the last session of ITS market at or before
+    `start` to that market's latest session (a market that has not traded since the snapshot is not priced yet);
+    SPY from its last close at or before `start` to its last close at or before the latest of those sessions;
+    `ew_universe_ret` = each pick's own market's equal-weight universe return (names with a close on both dates),
+    pick-weighted across markets, the per-market pieces in `markets` = {market: {n, ew_universe_ret}}."""
+    wide, spy = prices(); cal, cols = markets(); A = _px["A"]
     start = pd.Timestamp(start)
-    if start > wide.index.max(): return {"days": 0}
-    i0 = wide.index.get_indexer([start], method="pad")[0]
-    if i0 < 0: return {"days": 0}
-    d0, d1 = wide.index[i0], wide.index[-1]
-    syms = [s for s in picks if s in wide.columns]
-    if not syms: return {"days": 0}
-    r = (wide.loc[d1, syms] / wide.loc[d0, syms] - 1).dropna()
-    # equal-weight eligible universe: names with a price on both dates
-    both = wide.loc[[d0, d1]].dropna(axis=1)
-    ew = float((both.iloc[1] / both.iloc[0] - 1).mean()) if both.shape[1] else None
-    s0 = spy[spy.index <= d0]; s1 = spy[spy.index <= d1]
+    col, groups = _groups(picks)
+    rs, mk, d0s, d1s = [], {}, [], []
+    for m, ks in groups.items():
+        idx = cal[m]
+        if start > idx[-1]: continue
+        i0 = idx.get_indexer([start], method="pad")[0]
+        if i0 < 0: continue
+        d0, d1 = idx[i0], idx[-1]
+        r0, r1 = wide.index.get_loc(d0), wide.index.get_loc(d1)
+        c = col[ks]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            r = pd.Series(A[r1, c] / A[r0, c] - 1,
+                          index=[picks[k]["symbol"] if isinstance(picks[k], dict) else picks[k] for k in ks]).dropna()
+            u = A[[r0, r1]][:, cols[m]]; both = np.isfinite(u).all(axis=0)     # equal-weight eligible universe
+            ew = float((u[1, both] / u[0, both] - 1).mean()) if both.any() else None
+        rs.append(r); d0s.append(d0); d1s.append(d1)
+        mk[m or "unknown"] = {"n": int(len(r)), "ew_universe_ret": None if ew is None else round(ew, 4)}
+    if not rs: return {"days": 0}
+    r = pd.concat(rs); n = int(len(r))
+    f = lambda v: None if not n or not np.isfinite(v) else round(float(v), 4)
+    d0, d1 = min(d0s), max(d1s)
+    s0 = spy[spy.index <= start]; s1 = spy[spy.index <= d1]
     spy_ret = float(s1.iloc[-1] / s0.iloc[-1] - 1) if len(s0) and len(s1) else None
-    return {"days": int((d1 - d0).days), "n": int(len(r)), "mean_ret": round(float(r.mean()), 4),
-            "median_ret": round(float(r.median()), 4),
-            "hit50": round(float((r >= 0.5).mean()), 4), "hit100": round(float((r >= 1.0).mean()), 4),
-            "hit150": round(float((r >= 1.5).mean()), 4), "pct_negative": round(float((r < 0).mean()), 4),
+    ws = [(v["n"], v["ew_universe_ret"]) for v in mk.values() if v["ew_universe_ret"] is not None]
+    ew = None if not ws else (sum(w * e for w, e in ws) / sum(w for w, _ in ws) if sum(w for w, _ in ws)
+                              else sum(e for _, e in ws) / len(ws))
+    return {"days": int((d1 - d0).days), "n": n, "mean_ret": f(r.mean()), "median_ret": f(r.median()),
+            "hit50": f((r >= 0.5).mean()), "hit100": f((r >= 1.0).mean()),
+            "hit150": f((r >= 1.5).mean()), "pct_negative": f((r < 0).mean()),
             "spy_ret": None if spy_ret is None else round(spy_ret, 4),
             "ew_universe_ret": None if ew is None else round(ew, 4),
             "best": [[s, round(float(v), 3)] for s, v in r.nlargest(3).items()],
-            "worst": [[s, round(float(v), 3)] for s, v in r.nsmallest(3).items()]}
+            "worst": [[s, round(float(v), 3)] for s, v in r.nsmallest(3).items()],
+            "markets": mk}
 
 # ---------------- IBD-style per-pick tracking ----------------
 def bucket_now(r):
@@ -678,37 +807,59 @@ def bucket_now(r):
 
 TRACK_SCREEN_PICKS = 500   # a vintage with more picks than this is a screen, not a pick list (v3.3)
 
-def track_picks(picks, start):
-    """Tracking arrays for one snapshot: one slot per pick with a close since the snapshot date, in
-    pick order; None when the snapshot predates the price panel. One slice of the panel (sessions
-    since the snapshot × picks) replaces the old per-symbol pandas loop. Every value comes from the
-    same float operation the loop used: the first date of the high/low (as idxmax/idxmin), and entry =
-    the persisted entry_close or, failing that, the first close."""
-    wide, spy = prices()
+def track_picks(picks, start, h=None):
+    """Tracking arrays for one snapshot: one slot per pick the panel prices, in pick order; None when the snapshot
+    predates every calendar. A market that has not traded since the snapshot date (China over Golden Week) is left out
+    until it reopens, as forward_perf leaves it out: a 0% return over no sessions is not a measurement. Each market's picks are one slice of the panel on that market's own sessions (row 0 =
+    the market's last session at or before the snapshot date) and the slices' results are concatenated in slot
+    order, so every value is the same float operation as before: the first date of the high/low (idxmax/idxmin),
+    entry = the persisted entry_close or, failing that, the first close at or after the snapshot session."""
+    wide, spy = prices(); cal, _ = markets(); A_all = _px["A"]
     start = pd.Timestamp(start)
-    i0 = wide.index.get_indexer([start], method="pad")[0]
-    if i0 < 0: return None
-    d0 = wide.index[i0]
-    s0 = spy[spy.index <= d0]; s1 = spy
-    spy_ret = float(s1.iloc[-1] / s0.iloc[-1] - 1) if len(s0) else None
-    col = wide.columns.get_indexer([p["symbol"] if isinstance(p, dict) else p for p in picks])
-    slot = np.flatnonzero(col >= 0)                      # picks the panel prices
-    A = wide.to_numpy()[i0:, col[slot]]                  # sessions since d0 × those picks
-    ok = ~np.isnan(A)
-    has = ok.any(axis=0)                                 # at least one close since d0
-    slot, A, ok = slot[has], A[:, has], ok[:, has]
-    j = np.arange(A.shape[1])
-    last = A.shape[0] - 1 - ok[::-1].argmax(axis=0)      # last close since d0
-    hi = np.nanargmax(A, axis=0); lo = np.nanargmin(A, axis=0)
-    first_px = A[ok.argmax(axis=0), j].tolist()          # the first close, when no entry_close was persisted
-    ec = [picks[k].get("entry_close") if isinstance(picks[k], dict) else None for k in slot]
-    entry = np.array([float(e or f) for e, f in zip(ec, first_px)], dtype=float)
-    last_px = A[last, j]
-    return {"picks": picks, "slot": slot, "d0": d0, "dates": wide.index[i0:], "spy_ret": spy_ret,
-            "entry": entry, "last_px": last_px, "last": last, "hi": hi, "lo": lo, "n_obs": ok.sum(axis=0),
-            "ret": last_px / entry - 1, "mfe": A[hi, j] / entry - 1, "mae": A[lo, j] / entry - 1,
-            "basket": np.array([bool(picks[k].get("basket", False)) if isinstance(picks[k], dict) else False
-                                for k in slot], dtype=bool)}
+    col, groups = _groups(picks)
+    if not groups: groups = {None: np.zeros(0, dtype=int)}          # nothing priced: maturity is judged on the whole panel
+    s0 = spy[spy.index <= start]
+    spy_ret = float(spy.iloc[-1] / s0.iloc[-1] - 1) if len(s0) else None
+    parts, fhs = [], []
+    for m, ks in groups.items():
+        idx = cal[m]
+        if start > idx[-1]: continue                                 # not traded since the snapshot: nothing to track yet
+        i0 = idx.get_indexer([start], method="pad")[0]
+        if i0 < 0: continue                                          # the snapshot predates this market's panel
+        rows = wide.index.get_indexer(idx[i0:])
+        A = A_all[np.ix_(rows, col[ks])] if len(ks) else np.empty((len(rows), 0))   # sessions since d0 × those picks
+        ok = ~np.isnan(A)
+        has = ok.any(axis=0)                                         # at least one close since d0
+        ks, A, ok = ks[has], A[:, has], ok[:, has]
+        j = np.arange(A.shape[1])
+        last = A.shape[0] - 1 - ok[::-1].argmax(axis=0)              # last close since d0
+        hi = np.nanargmax(A, axis=0); lo = np.nanargmin(A, axis=0)
+        first_px = A[ok.argmax(axis=0), j].tolist()                  # the first close, when no entry_close was persisted
+        ec = [picks[k].get("entry_close") if isinstance(picks[k], dict) else None for k in ks]
+        entry = np.array([float(e or f) for e, f in zip(ec, first_px)], dtype=float)
+        dts = idx[i0:].values.astype("datetime64[D]")                # this market's sessions since the snapshot
+        last_px = A[last, j]
+        parts.append({"slot": ks, "entry": entry, "last_px": last_px, "n_obs": ok.sum(axis=0),
+                      "ret": last_px / entry - 1, "mfe": A[hi, j] / entry - 1, "mae": A[lo, j] / entry - 1,
+                      "d0": np.full(len(ks), dts[0]), "last_date": dts[last], "hi_date": dts[hi], "lo_date": dts[lo],
+                      "market": np.array([m] * len(ks), dtype=object)})
+        if h:      # schema v4: the horizon-h read, from the same slice, on this market's sessions and holidays
+            scores = np.array([_num(picks[k].get("score")) if isinstance(picks[k], dict) else None for k in ks], dtype=float)
+            hol = _us_holidays() if m in ("US", None) else np.array([], dtype="datetime64[D]")
+            fhs.append((len(ks), _h_window(A, ok, entry, idx[i0:], spy, int(h), scores, hol)))
+    if not parts: return None
+    order = np.argsort(np.concatenate([p["slot"] for p in parts]), kind="stable")
+    t = {k: np.concatenate([p[k] for p in parts])[order] for k in parts[0]}
+    t["picks"], t["spy_ret"] = picks, spy_ret
+    t["basket"] = np.array([bool(picks[k].get("basket", False)) if isinstance(picks[k], dict) else False
+                            for k in t["slot"]], dtype=bool)
+    if h:      # a vintage has matured when every market in it has; `matures` is the latest market's date
+        fh = {"matured": all(f["matured"] for _, f in fhs), "matures": max(f["matures"] for _, f in fhs)}
+        if fh["matured"]:
+            for k in ("ret", "mfe", "score"): fh[k] = np.concatenate([f[k] for _, f in fhs])[order]
+            fh["spy"] = np.concatenate([np.full(n, np.nan if f["spy"] is None else f["spy"]) for n, f in fhs])[order]
+        t["fh"] = fh
+    return t
 
 def excursions(t, sel, fwd):
     """Add median_mfe / median_mae / hit150_ever to a forward block, taken over the tracked slots
@@ -722,21 +873,22 @@ def excursions(t, sel, fwd):
 
 def tracking_rows(t, keep=None):
     """IBD-style rows (entry/now/return/MFE/MAE/hit flags since the snapshot date) for the tracked
-    slots where `keep` is True, or for every slot when keep is None."""
+    slots where `keep` is True, or for every slot when keep is None. Dates are each slot's own market's."""
     if t is None: return []
-    d0, dates, spy_ret = t["d0"], t["dates"], t["spy_ret"]
+    spy_ret = t["spy_ret"]
     rows = []
     for s in (range(len(t["slot"])) if keep is None else np.flatnonzero(keep)):
         p = t["picks"][t["slot"][s]]
         sym = p["symbol"] if isinstance(p, dict) else p
         entry, last, ret = float(t["entry"][s]), float(t["last_px"][s]), float(t["ret"][s])
-        mfe, mae, li = float(t["mfe"][s]), float(t["mae"][s]), int(t["last"][s])
-        rows.append({"symbol": sym, "entry_date": d0.date().isoformat(), "entry_close": round(entry, 4),
-                     "last_date": dates[li].date().isoformat(), "close": round(last, 4),
+        mfe, mae = float(t["mfe"][s]), float(t["mae"][s])
+        d0, ld = t["d0"][s], t["last_date"][s]
+        rows.append({"symbol": sym, "entry_date": str(d0), "entry_close": round(entry, 4),
+                     "last_date": str(ld), "close": round(last, 4),
                      "ret_now": round(ret, 4), "mfe_pct": round(mfe, 4), "mae_pct": round(mae, 4),
-                     "hi_since_date": dates[t["hi"][s]].date().isoformat(),
-                     "lo_since_date": dates[t["lo"][s]].date().isoformat(),
-                     "days_since": int((dates[li] - d0).days), "sessions_since": int(t["n_obs"][s] - 1),
+                     "hi_since_date": str(t["hi_date"][s]),
+                     "lo_since_date": str(t["lo_date"][s]),
+                     "days_since": int((ld - d0) / np.timedelta64(1, "D")), "sessions_since": int(t["n_obs"][s] - 1),
                      "spy_ret": None if spy_ret is None else round(spy_ret, 4),
                      "alpha_now": None if spy_ret is None else round(ret - spy_ret, 4),
                      "hit50": bool(ret >= 0.5), "hit100": bool(ret >= 1.0), "hit150": bool(ret >= 1.5),
@@ -748,8 +900,500 @@ def tracking_rows(t, keep=None):
                      "basket": bool(p.get("basket", False)) if isinstance(p, dict) else False,
                      "name": p.get("name") if isinstance(p, dict) else None,
                      "sector": p.get("sector") if isinstance(p, dict) else None,
-                     "rank": p.get("rank") if isinstance(p, dict) else None})
+                     "rank": p.get("rank") if isinstance(p, dict) else None,
+                     "market": t["market"][s]})
     return rows
+
+# ---------------- metric standard (schema v4, 2026-10-07) ----------------
+"""One spine for every entry's performance (MODELS_SCHEMA.md "schema v4"). The card DECLARES its class
+(policy.json `metric_standard`), its validated horizon in trading sessions, a benchmark label, an optional
+target return and up to five rows of its own development numbers in the class's key vocabulary. The engine
+invents no number: declared rows are copied (keys outside the vocabulary dropped; validate_card warns), and
+the LIVE block is measured here from the persisted vintages, locked to the declared horizon h:
+  * matured: the panel holds the close at session h (h sessions after the snapshot session);
+  * ret_h: that close (the name's last close at or before it) / entry - 1, entry as in track_picks;
+  * spy_h: SPY over the same two dates; excess = mean ret_h - spy_h, in percentage points;
+  * hit: share of picks with ret_h > spy_h; target_hit: share whose best close within h reached the target;
+  * ic: Spearman(score, ret_h) when at least ic_min_picks picks carry a score.
+`forward` (open-ended, to the latest close) is untouched, and live.now repeats it exactly as
+build_mrm_hub.fwd() reads it, so the two files tie."""
+IC_MIN_PICKS = int((metric_standard(POLICY).get("live") or {}).get("ic_min_picks") or 50)
+STD_ROW_KEYS = ("key", "value", "unit", "ci", "vs", "window", "source", "measurable", "reason")
+SCORE_ROW_KEYS = ("key", "value", "unit", "ci", "vs", "window", "measurable", "reason")    # scorecard rows: no source
+FREQ_BUCKETS = ("intraday", "daily", "weekly", "monthly", "quarterly", "on-demand", "n/a")   # = build_mrm_cards.FREQ_ORDER
+
+def _num(v):
+    """A finite int/float (bool excluded), else None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)): return None
+    return v if math.isfinite(v) else None
+
+def _str(v):
+    """Whitespace-collapsed non-empty string, else None."""
+    s = " ".join(v.split()) if isinstance(v, str) else ""
+    return s or None
+
+def _chip(v, cap):
+    """A chip label of at most `cap` characters: cut at the last space or '/' in the second half of the cap
+    (else a hard cut) and marked with one '…'. None when empty."""
+    s = _str(v)
+    if not s or len(s) <= cap: return s
+    cut = s[:cap - 1]
+    k = max(cut.rfind(" "), cut.rfind("/"))
+    return (cut[:k] if k >= cap // 2 else cut).rstrip(" ,;:/\u2014\u2013-") + "\u2026"
+
+def _deep_merge(a, b):
+    out = dict(a)
+    for k, v in b.items():
+        out[k] = _deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+_OVERLAY = {}
+def card_overlay(card):
+    """--overlay OV.json (scratch runs only): {id: {card keys}} deep-merged into the card in memory before anything
+    reads it, so card edits (e.g. the schema-v4 fields) can be dry-run without touching a MODEL_CARD.json."""
+    if not (OVERLAY_PATH and SCRATCH) or not isinstance(card, dict): return card
+    if "ov" not in _OVERLAY: _OVERLAY["ov"] = json.load(open(OVERLAY_PATH))
+    ov = _OVERLAY["ov"].get(card.get("id"))
+    if not isinstance(ov, dict): return card
+    print(f"  [--overlay] {card.get('id')}: {', '.join(ov)} (in memory only)")
+    return _deep_merge(card, ov)
+
+def std_card(card):
+    """The card's schema-v4 declaration. An unknown class or a horizon that is not a whole number of sessions
+    reads as not declared (validate_card says why); the raw values are kept for perf_std.reason."""
+    classes = metric_standard(POLICY).get("classes") or {}
+    raw = card.get("perf_class")
+    pc = raw.strip().lower() if isinstance(raw, str) else None
+    h_raw = card.get("horizon_sessions")
+    h = h_raw if isinstance(h_raw, int) and not isinstance(h_raw, bool) and h_raw >= 1 else None
+    tr = _num(card.get("target_return"))
+    return {"class": pc if pc in classes else None, "class_raw": raw, "h": h, "h_raw": h_raw,
+            "h_declared": "horizon_sessions" in card, "benchmark": _str(card.get("benchmark")),
+            "target_return": tr if tr is not None and tr > 0 else None}
+
+def std_rows(card, pc):
+    """development.performance.standard as contract rows: keys outside the class vocabulary and repeats dropped,
+    at most max_rows, exactly STD_ROW_KEYS each; a row that is not measurable carries value null."""
+    ms = metric_standard(POLICY)
+    keys = ((ms.get("classes") or {}).get(pc) or {}).get("keys") or []
+    dev = card.get("development") if isinstance(card.get("development"), dict) else {}
+    rows = (dev.get("performance") or {}).get("standard") if isinstance(dev.get("performance"), dict) else None
+    if not pc or not keys or not isinstance(rows, list): return []
+    out, seen = [], set()
+    for r in rows:
+        if not isinstance(r, dict) or r.get("key") not in keys or r.get("key") in seen: continue
+        seen.add(r["key"])
+        v = _num(r.get("value"))
+        meas = r["measurable"] if isinstance(r.get("measurable"), bool) else v is not None
+        ci = r.get("ci")
+        ci = [ci[0], ci[1]] if isinstance(ci, list) and len(ci) == 2 and all(_num(x) is not None for x in ci) else None
+        vs = _str(r.get("vs")) if isinstance(r.get("vs"), str) else _num(r.get("vs"))
+        out.append({"key": r["key"], "value": v if meas else None,
+                    "unit": " ".join(r["unit"].split()) if isinstance(r.get("unit"), str) else "",
+                    "ci": ci, "vs": vs, "window": _str(r.get("window")), "source": _str(r.get("source")),
+                    "measurable": bool(meas), "reason": _str(r.get("reason"))})
+        if len(out) == int(ms.get("max_rows") or 5): break
+    return out
+
+# v3: the base rate a precision_k row names in a text vs, e.g. "vol-only 29.49%, base 13.46%" -> 13.46
+_LIFT_BASE_RX = re.compile(r"base(?:\s*rate)?\s*:?\s*([\d.]+)\s*%", re.I)
+
+def derived_rows(rows, pc):
+    """Metric standard v2 (2026-10-08): two classifier rows worked out from the card's own declared numbers, so
+    every classifier shows the same two comparable figures without anyone re-running a model. Appended after the
+    declared rows (declared[0] stays the card's primary), not counted against max_rows, and a key the card
+    already declares is never repeated. v3 (2026-10-08) adds lift_k = precision@k ÷ base rate for any class whose
+    vocabulary has both precision_k and lift_k (classifier, ranker); gini and bss stay classifier-only."""
+    vocab = set(((metric_standard(POLICY).get("classes") or {}).get(pc) or {}).get("keys") or [])
+    lift_ok = {"precision_k", "lift_k"} <= vocab        # v3: the class may carry a lift row
+    if pc != "classifier" and not lift_ok: return []
+    have = {r.get("key") for r in rows}
+    ok = {r["key"]: r for r in rows if r.get("measurable") and _num(r.get("value")) is not None}
+    def mk(key, value, unit, ci, window, source):
+        return {"key": key, "value": value, "unit": unit, "ci": ci, "vs": 0, "window": window, "source": source,
+                "measurable": True, "reason": None}
+    out = []
+    a = ok.get("auc") if pc == "classifier" else None      # gini is a classifier row only
+    if a and "gini" not in have:
+        # Gini (the accuracy ratio) is AUC rescaled so that 0 = a coin flip and 1 = perfect ordering
+        ci = [round(2 * a["ci"][0] - 1, 4), round(2 * a["ci"][1] - 1, 4)] if a.get("ci") else None
+        out.append(mk("gini", round(2 * a["value"] - 1, 4), "", ci, a.get("window"),
+                      "derived: 2\u00b7AUC \u2212 1 (the accuracy ratio) from the auc row"))
+    b = ok.get("brier") if pc == "classifier" else None    # bss is a classifier row only
+    if b and "bss" not in have:
+        # Brier skill: how much of the base-rate forecast's error the model removes (0% = no better than the base rate)
+        b0, how = _num(b.get("vs")), "from vs"
+        if b0 is None and ok.get("base_rate"):
+            br = ok["base_rate"]
+            p = br["value"] / 100 if br.get("unit") == "%" else br["value"]     # base_rate is declared in percent
+            b0, how = (p * (1 - p), "from the base-rate row") if 0 < p < 1 else (None, None)
+        if b0 is not None and b0 > 0:
+            out.append(mk("bss", round(100 * (1 - b["value"] / b0), 1), "%", None, b.get("window"),
+                          f"derived: 1 \u2212 Brier / base-rate Brier (b0 = {b0:.4f}, {how})"))
+    p = ok.get("precision_k")
+    if p and lift_ok and "lift_k" not in have:
+        # lift: how many times the base rate the top-k list hits (1x = no better than picking names at random);
+        # the base is the precision row's numeric vs, else a "base N%" figure in its text vs, else no row
+        base = _num(p.get("vs"))
+        if base is None and isinstance(p.get("vs"), str):
+            mt = _LIFT_BASE_RX.search(p["vs"])
+            try: base = float(mt.group(1)) if mt else None
+            except ValueError: base = None
+        if base is not None and base > 0:
+            out.append(dict(mk("lift_k", round(p["value"] / base, 1), "\u00d7", None, p.get("window"),
+                               f"derived: precision@k \u00f7 base rate (base {base:g}% from the precision row)"), vs=1))
+    return out
+
+_HOL = {}
+def _us_holidays():
+    """NYSE full-day holidays 2015-2040 from pandas rules (special one-off closures are not in it): only used to
+    estimate when a young vintage reaches session h."""
+    if "h" not in _HOL:
+        from pandas.tseries.holiday import (AbstractHolidayCalendar, Holiday, nearest_workday, sunday_to_monday,
+                                            USMartinLutherKingJr, USPresidentsDay, GoodFriday, USMemorialDay,
+                                            USLaborDay, USThanksgivingDay)
+        class _NYSE(AbstractHolidayCalendar):
+            rules = [Holiday("NewYear", month=1, day=1, observance=sunday_to_monday), USMartinLutherKingJr,
+                     USPresidentsDay, GoodFriday, USMemorialDay,
+                     Holiday("Juneteenth", month=6, day=19, start_date="2022-01-01", observance=nearest_workday),
+                     Holiday("July4", month=7, day=4, observance=nearest_workday), USLaborDay, USThanksgivingDay,
+                     Holiday("Christmas", month=12, day=25, observance=nearest_workday)]
+        _HOL["h"] = _NYSE().holidays("2015-01-01", "2040-12-31").values.astype("datetime64[D]")
+    return _HOL["h"]
+
+def _h_window(A, ok, entry, dates, spy, h, scores, holidays=None):
+    """The horizon-h read of one market's slice of a tracked vintage (row 0 = the snapshot session on that market's
+    calendar). Young: only `matures`, estimated from the market's last session on `holidays` (the NYSE calendar for
+    US names and the synthetic test panel, weekdays for other markets)."""
+    if A.shape[0] <= h:
+        est = np.busday_offset(np.datetime64(dates[-1].date(), "D"), h - (A.shape[0] - 1), roll="forward",
+                               holidays=_us_holidays() if holidays is None else holidays)
+        return {"matured": False, "matures": str(est)}
+    W, okW = A[:h + 1], ok[:h + 1]
+    j = np.arange(W.shape[1])
+    has = okW.any(axis=0)
+    px = W[h - okW[::-1].argmax(axis=0), j]                 # the last close at or before session h
+    best = np.where(okW, W, -np.inf).max(axis=0)            # the best close within h
+    with np.errstate(invalid="ignore", divide="ignore"):
+        ret = np.where(has, px / entry - 1, np.nan)
+        mfe = np.where(has, best / entry - 1, np.nan)
+    dh = dates[h]
+    s0 = spy[spy.index <= dates[0]]; s1 = spy[spy.index <= dh]
+    spy_h = float(s1.iloc[-1] / s0.iloc[-1] - 1) if len(s0) and len(s1) else None
+    return {"matured": True, "matures": dh.date().isoformat(), "ret": ret, "mfe": mfe, "spy": spy_h, "score": scores}
+
+def _spearman(x, y):
+    """Spearman rank correlation (average ranks for ties), 4 dp; None when either side is constant."""
+    rx, ry = pd.Series(x).rank().to_numpy(), pd.Series(y).rank().to_numpy()
+    if rx.std() == 0 or ry.std() == 0: return None
+    return round(float(np.corrcoef(rx, ry)[0, 1]), 4)
+
+def forward_h(t, h, target, sel=None):
+    """(block, counts) — the horizon-h read of one vintage over the tracked slots in `sel` (all when None). The block
+    is the `forward_h` contract plus `matures`; counts are the pooled numerators perf_std.live needs (never written)."""
+    b = {"h": h, "matured": False, "n": None, "mean_ret": None, "median_ret": None, "spy_ret": None,
+         "excess": None, "hit": None, "target_hit": None, "ic": None, "matures": None}
+    c = {"n": 0, "hit": 0, "hit_n": 0, "target": 0}
+    fh = (t or {}).get("fh")
+    if not fh: return b, c
+    b["matures"] = fh["matures"]
+    if not fh["matured"]: return b, c
+    sel = slice(None) if sel is None else sel
+    r, mfe, sc, sp = fh["ret"][sel], fh["mfe"][sel], fh["score"][sel], fh["spy"][sel]
+    ok = np.isfinite(r)
+    b["matured"], b["n"] = True, int(ok.sum()); c["n"] = b["n"]
+    # SPY over each pick's own market's two dates (one value per market; the mean is that value for a one-market list)
+    sp_ok = sp[ok][np.isfinite(sp[ok])] if b["n"] else sp[np.isfinite(sp)]
+    spy_h = float(sp_ok.mean()) if len(sp_ok) else None
+    if spy_h is not None: b["spy_ret"] = round(spy_h, 4)
+    if not b["n"]: return b, c
+    rr = r[ok]
+    b["mean_ret"], b["median_ret"] = round(float(rr.mean()), 4), round(float(np.median(rr)), 4)
+    if spy_h is not None:
+        beat = int((rr > sp[ok]).sum())
+        b["excess"] = round(100 * (b["mean_ret"] - b["spy_ret"]), 2) + 0.0
+        b["hit"] = round(beat / b["n"], 4); c["hit"], c["hit_n"] = beat, b["n"]
+    if target is not None:      # a close exactly at the target counts: 1e-9 absorbs float noise (120/100 - 1 < 0.2)
+        c["target"] = int((mfe[ok] >= target - 1e-9).sum()); b["target_hit"] = round(c["target"] / b["n"], 4)
+    s = sc[ok]; k = np.isfinite(s)
+    if int(k.sum()) >= IC_MIN_PICKS: b["ic"] = _spearman(s[k], rr[k])
+    return b, c
+
+def fwd_now(m):
+    """Today's open-ended read — the same arithmetic as build_mrm_hub.fwd(), so live.now ties to mrm_hub.json `fwd`."""
+    if not m.get("outputs_status") or m.get("outputs_status") == "empty": return None
+    xs = []
+    for h in m.get("outputs_history") or []:
+        f = (h or {}).get("forward") or {}
+        if (f.get("days") or 0) >= 5 and isinstance(f.get("mean_ret"), (int, float)) and isinstance(f.get("spy_ret"), (int, float)):
+            xs.append(f["mean_ret"] - f["spy_ret"])
+    if not xs: return None
+    return {"mean_excess": round(100 * sum(xs) / len(xs), 2), "n": len(xs), "beat": sum(1 for x in xs if x > 0)}
+
+def _vdate(v):
+    """A vintage stamp as a date (a stamp with a time reads as its day); None when it is not a date."""
+    try: return date.fromisoformat(str(v)[:10])
+    except ValueError: return None
+
+def _modal_gap(stamps):
+    """The most common positive gap, in calendar days, between consecutive (date-ordered) vintage stamps; a tie
+    goes to the smallest gap. None when no two stamps are on different days."""
+    ds = [d for d in (_vdate(s) for s in stamps) if d is not None]
+    gaps = [(b - a).days for a, b in zip(ds, ds[1:]) if (b - a).days > 0]
+    if not gaps: return None
+    top = max(gaps.count(g) for g in set(gaps))
+    return min(g for g in set(gaps) if gaps.count(g) == top)
+
+def _sessions(days):
+    """Calendar days as trading sessions: days x 5/7 (weekends only; holidays are ignored), rounded, at least 1."""
+    return max(1, int(round(days * 5 / 7)))
+
+def _nw_se(xs, lag):
+    """Newey-West (Bartlett-weighted) standard error of the mean of xs, a series in date order, with `lag` lags:
+    gamma_j = (1/n) sum_{t>j} (x_t - m)(x_{t-j} - m), lrv = gamma_0 + 2 sum_{j<=lag} (1 - j/(lag+1)) gamma_j,
+    se = sqrt(lrv / n). None when lrv <= 0."""
+    n = len(xs); m = sum(xs) / n
+    d = [x - m for x in xs]
+    gam = lambda j: sum(d[t] * d[t - j] for t in range(j, n)) / n
+    lrv = gam(0) + 2 * sum((1 - j / (lag + 1)) * gam(j) for j in range(1, lag + 1))
+    return math.sqrt(lrv / n) if lrv > 0 else None
+
+def _se_read(pairs, h):
+    """The excess_h s.e. over matured vintages [(date, excess)]. Naive sd/sqrt(n) always; when lists closer than h
+    sessions apart overlap, Newey-West on the series in date order with L = ceil(h / step) - 1 lags (step = the
+    modal vintage gap in sessions, _sessions()), falling back to the naive one when n < L + 3 or lrv <= 0, or when
+    the corrected s.e. comes out below the naive one: overlapping lists can only widen the error on average, so a
+    smaller Newey-West figure is small-sample noise (it happens in about 1 draw in 4 at n = 14, L = 9)."""
+    pairs = sorted(pairs, key=lambda p: str(p[0]))
+    xs, n = [x for _, x in pairs], len(pairs)
+    naive = float(np.std(xs, ddof=1)) / math.sqrt(n) if n >= 2 else None
+    out = {"se": naive, "naive": naive, "method": "naive" if naive is not None else None, "lag": None, "note": None}
+    pl = lambda k, w: f"{k} {w}" + ("" if k == 1 else "s")
+    if naive is None:
+        out["note"] = f"no s.e.: {pl(n, 'matured list')}, at least 2 are needed"
+        return out
+    gap = _modal_gap([d for d, _ in pairs])
+    step = _sessions(gap) if gap else 1
+    L = max(0, math.ceil(h / step) - 1)
+    if L == 0:          # lists at least h sessions apart do not overlap: the naive s.e. is the right one
+        out["note"] = f"naive: lists {pl(step, 'session')} apart do not overlap at a {h}-session horizon"
+    elif n < L + 3:     # too few vintages to estimate L autocovariances
+        out["note"] = (f"naive: only {pl(n, 'matured list')}, too few for an overlap correction "
+                       f"({L + 3} needed for {pl(L, 'lag')})")
+    else:
+        nw = _nw_se(xs, L)
+        if nw is None:
+            out["note"] = "naive: the overlap-corrected variance came out non-positive"
+        elif nw < naive:    # overlap cannot shrink the error on average: keep the larger, naive, figure
+            out["note"] = (f"naive: the overlap-corrected s.e. ({nw:.2f}, {pl(L, 'lag')}) came out below the naive "
+                           f"one, so the larger is kept")
+        else:
+            out.update(se=nw, method="newey-west", lag=L,
+                       note=f"Newey\u2013West, {pl(L, 'lag')}: lists {pl(step, 'session')} apart overlap "
+                            f"at a {h}-session horizon")
+    return out
+
+TURNOVER_MIN_NAMES, TURNOVER_MIN_PAIRS = 5, 3
+TURNOVER_TOP_K = 20        # a list over 5x this size scores the whole universe, so only its top names are compared
+
+def _turnover(rows, pc):
+    """List turnover (v3), a NEUTRAL metric: neither a high nor a low value is better. Over the vintages that
+    carry picks, in date order, a consecutive pair counts when its gap is within 0.5-1.5x the modal gap and both
+    lists hold at least 5 names; turnover = 1 - |prev & cur| / |cur| on picks[].symbol (all picks, the basket flag
+    ignored), reported as the median in whole percent once at least 3 pairs count. Rankers and classifiers only."""
+    out = {"turnover": None, "turnover_n": 0, "turnover_step": None, "turnover_reason": None, "turnover_k": None}
+    if pc not in ("ranker", "classifier"):
+        out["turnover_reason"] = f"not computed for a {pc}"
+        return out
+    # the entry's in-memory history holds picks as bare symbols; a persisted vintage holds {symbol, rank, ...}
+    sym = lambda p: p.get("symbol") if isinstance(p, dict) else p
+    topk = []
+
+    def names(r):
+        ps = [p for p in r["picks"] if isinstance(sym(p), str) and sym(p)]
+        if len(ps) > TURNOVER_TOP_K * 5:              # a whole-universe score (M-021 scores ~2,200 names a day): its
+            if all(isinstance(p, dict) and isinstance(p.get("rank"), (int, float)) for p in ps):   # top names are the list
+                ps = sorted(ps, key=lambda p: p["rank"])
+            ps = ps[:TURNOVER_TOP_K]
+            topk.append(True)
+        return {sym(p) for p in ps}
+    vs = sorted(((r.get("date"), names(r)) for r in rows
+                 if isinstance(r.get("picks"), list) and r["picks"] and _vdate(r.get("date"))), key=lambda v: str(v[0]))
+    if topk:
+        out["turnover_k"] = TURNOVER_TOP_K
+    if len(vs) < 2:
+        out["turnover_reason"] = "one vintage" if vs else "no vintage"
+        return out
+    gap = _modal_gap([d for d, _ in vs])
+    if gap is None:
+        out["turnover_reason"] = "fewer than 3 comparable pairs"
+        return out
+    out["turnover_step"] = _sessions(gap)
+    kept = [(a, b) for (da, a), (db, b) in zip(vs, vs[1:]) if 0.5 * gap <= (_vdate(db) - _vdate(da)).days <= 1.5 * gap]
+    tv = [1 - len(a & b) / len(b) for a, b in kept if len(a) >= TURNOVER_MIN_NAMES and len(b) >= TURNOVER_MIN_NAMES]
+    out["turnover_n"] = len(tv)
+    if len(tv) >= TURNOVER_MIN_PAIRS:
+        out["turnover"] = int(math.floor(100 * float(np.median(tv)) + 0.5))     # whole percent, half rounds up
+    else:
+        out["turnover_reason"] = ("lists under 5 names" if len(kept) >= TURNOVER_MIN_PAIRS
+                                  else "fewer than 3 comparable pairs")
+    return out
+
+def live_read(m, sc, counts):
+    """perf_std.live from the matured forward_h rows, in outputs_history order (build_mrm_hub.fwd_h ties to the
+    cent), plus the pooled pick rates from `counts` ({vintage date: forward_h counts}). v3: excess_h_se is the
+    Newey-West s.e. on the vintage series in date order when lists closer than h sessions apart overlap (else the
+    naive one; excess_h_se_naive always carries the naive one), and turnover is read from the persisted lists."""
+    rows = [r for r in (m.get("outputs_history") or []) if isinstance(r, dict)]
+    xs, xd, ics, young, mat, unpriced = [], [], [], [], 0, 0
+    tot = {"n": 0, "hit": 0, "hit_n": 0, "target": 0}
+    for r in rows:
+        f = r.get("forward_h") or {}
+        if not f.get("matured"):
+            if f.get("matures"): young.append(f["matures"])
+            continue
+        if not f.get("n"):
+            unpriced += 1; continue
+        mat += 1
+        if isinstance(f.get("excess"), (int, float)):
+            xs.append(f["excess"]); xd.append((r.get("date"), f["excess"]))     # v3: dated, for the overlap s.e.
+        if isinstance(f.get("ic"), (int, float)): ics.append(f["ic"])
+        for k, v in (counts.get(r.get("date")) or {}).items(): tot[k] += v
+    se = _se_read(xd, sc["h"])          # v3: Newey-West when the lists overlap, else naive
+    return {"h": sc["h"], "vintages_total": len(rows), "vintages_matured": mat,
+            "excess_h_mean": round(sum(xs) / len(xs), 2) + 0.0 if xs else None,
+            "excess_h_se": round(se["se"], 2) if se["se"] is not None else None,
+            "excess_h_se_naive": round(se["naive"], 2) if se["naive"] is not None else None,
+            "se_method": se["method"], "se_lag": se["lag"], "se_note": se["note"],
+            "beat_h": round(sum(1 for x in xs if x > 0) / len(xs), 4) if xs else None,
+            "hit_h": round(tot["hit"] / tot["hit_n"], 4) if tot["hit_n"] else None,
+            "target_hit_h": round(tot["target"] / tot["n"], 4) if sc["target_return"] is not None and tot["n"] else None,
+            "ic_h": round(sum(ics) / len(ics), 4) if ics else None, "n_picks": tot["n"], "now": fwd_now(m),
+            "vs": "SPY", "basis": "close\u2192close", "declared_basis": None,
+            "vintages_unpriced": unpriced, "next_matures": min(young) if young else None, "ic_n": len(ics),
+            **_turnover(rows, sc["class"])}     # v3: list turnover, a neutral metric
+
+_BASIS_RX = re.compile(r"\b(close|open)\s*(?:\u2192|->)\s*(close|open)\b", re.I)
+
+def _declared_basis(rows):
+    """The return basis the card's own declared rows name in their window ("WF 2017-25 · close→open"), else None.
+    live.basis is always close→close (the panel holds closes only); a declared basis that differs means the live
+    read is a different quantity from the development number, and the Scorecard caption has to say so."""
+    for r in rows or []:
+        mt = _BASIS_RX.search(str(r.get("window") or ""))
+        if mt: return f"{mt.group(1).lower()}\u2192{mt.group(2).lower()}"
+    return None
+
+def build_perf_std(card, m, sc, counts):
+    """perf_std (schema v4). state: measured (a vintage matured) | early (picks, none matured) | not_measurable
+    (class or horizon not declared, or the matured picks are not priced) | n/a (a tool, or no pick list)."""
+    rows = std_rows(card, sc["class"])
+    # v2: derived rows (gini, bss) go after the declared ones, so declared[0] is still the card's own primary metric
+    ps = {"class": sc["class"], "h": sc["h"], "benchmark": sc["benchmark"], "target_return": sc["target_return"],
+          "declared": rows + derived_rows(rows, sc["class"]), "live": None, "state": "not_measurable", "reason": None}
+    publishes = bool(m.get("outputs_history")) or m.get("outputs_status") == "ok"
+    if sc["class"] is None:
+        ps["reason"] = ("perf_class not declared" if sc["class_raw"] is None
+                        else f"perf_class {sc['class_raw']!r} is not in the vocabulary")
+    elif sc["class"] == "tool":
+        ps["state"], ps["reason"] = "n/a", "tool: no performance metric"
+    elif not publishes:
+        ps["state"], ps["reason"] = "n/a", "publishes no pick list"
+    elif sc["h"] is None:
+        ps["reason"] = ("horizon_sessions not declared" if not sc["h_declared"] else
+                        "no forward claim (horizon_sessions null)" if sc["h_raw"] is None else
+                        f"horizon_sessions {sc['h_raw']!r} is not a whole number of sessions")
+    else:
+        live = ps["live"] = live_read(m, sc, counts)
+        live["declared_basis"] = _declared_basis(ps["declared"])
+        if live["vintages_matured"]:
+            ps["state"] = "measured"
+        elif live["next_matures"] or not live["vintages_total"]:
+            ps["state"] = "early"
+            ps["reason"] = (f"no vintage has reached {sc['h']} sessions yet (first ≈{live['next_matures']})"
+                            if live["vintages_total"] else "no vintage persisted yet")
+        else:
+            ps["reason"] = "the matured picks are not in the price panel"
+    return ps
+
+def _freq_bucket(v):
+    """frequency.scoring as one of FREQ_BUCKETS — the same rule as build_mrm_cards.freq_bucket."""
+    s = re.sub(r"[\s_]+", "-", (v.strip() if isinstance(v, str) else "").lower())
+    if s in FREQ_BUCKETS: return s
+    for b in FREQ_BUCKETS:
+        if re.match(re.escape(b) + r"\b", s): return b
+    return "n/a"
+
+def build_scorecard(card, m):
+    """scorecard (schema v4): the Scorecard page's compact row. Copies and trims what the entry already carries;
+    the only numbers are perf_std's."""
+    ps, s = m["perf_std"], m.get("summary") or {}
+    dev = card.get("development") if isinstance(card.get("development"), dict) else {}
+    per = dev.get("period") if isinstance(dev.get("period"), dict) else {}
+    row = lambda r: {k: r.get(k) for k in SCORE_ROW_KEYS}
+    if ps["declared"]:
+        primary = row(ps["declared"][0])
+    else:
+        primary = dict.fromkeys(SCORE_ROW_KEYS)
+        primary.update(measurable=False, reason=(ps["reason"] if ps["class"] is None else
+                                                 "tool: no metric" if ps["class"] == "tool" else "no metric declared"))
+    feats = s.get("features") if isinstance(s.get("features"), list) else []
+    inputs = []
+    for d in m.get("data_sources") or []:
+        nm = d.get("name") if isinstance(d, dict) else d
+        nm = _chip(re.split(r" \(| — | – ", " ".join(nm.split()), maxsplit=1)[0], 32) if isinstance(nm, str) else None
+        if nm: inputs.append(nm)
+        if len(inputs) == 4: break
+    h = ps["h"]
+    htxt = (f"{h} session" + ("" if h == 1 else "s")) if h else _chip(
+        re.split(r" — | – |;| \(", " ".join(str(s.get("horizon") or "").split()), maxsplit=1)[0], 32)
+    psi = next((t for t in m.get("triggers") or [] if t.get("id") == "psi_breach"), {})
+    alerts = m.get("alerts") or []
+    val = m.get("validation") or {}
+    as_of = (_str(per.get("as_of")) or (str(val.get("date"))[:10] if val.get("date") else None)
+             or (str(m.get("created"))[:10] if m.get("created") else None))
+    return {"id": m["id"], "cls": (m.get("classification") or {}).get("class"), "class": ps["class"],
+            "method": _str(s.get("method_name")),
+            "features": [f for f in (_chip(x, 40) for x in feats) if f][:5], "inputs": inputs,
+            "period": {k: _str(per.get(k)) for k in ("train", "test", "oos")},
+            "horizon_sessions": h, "horizon_text": htxt, "universe": _chip(s.get("universe"), 60),
+            "tier": m.get("tier"), "rating": s.get("rating_class"), "rating_full": val.get("rating"),
+            "stage": m.get("status_kind"), "freq": _freq_bucket((m.get("frequency") or {}).get("scoring")),
+            "primary": primary, "secondary": [row(r) for r in ps["declared"][1:3]],
+            "live": ps["live"], "state": ps["state"],
+            # which tile leads: a declared row with a number (the primary first, else the first measurable row —
+            # the UI's rule), else the live read when there is one
+            "headline": ("declared" if any(r.get("measurable") and r.get("value") is not None
+                                            and r.get("key") not in ("n_obs", "base_rate", "cells_tested") for r in ps["declared"]) else
+                         "live" if ps["state"] in ("measured", "early") else "none"),
+            "monitoring": {"psi_max": psi.get("value") if psi.get("state") not in (None, "not_measurable") else None,
+                           "alerts_n": len(alerts),
+                           "sev": ("red" if any(a.get("severity") == "red" for a in alerts) else "amber" if alerts else
+                                   "watch" if m.get("trigger_state") == "watch" else "ok")},
+            "as_of": as_of, "publishes_list": bool(m.get("outputs_history")) or m.get("outputs_status") == "ok"}
+
+def _fill_outcome_h(oc, m, sc):
+    """outcome_floor under the metric standard (policy.json triggers.outcome_floor.measure): every persisted vintage
+    is a cohort; once forward_h has matured its hit rate is target_hit_h (target declared) or hit_h, on the core
+    basket when the vintage has one (the floor is a top-k precision). The panel still supplies the floor."""
+    floor, h, tr = oc.get("hit_rate_floor"), sc["h"], sc["target_return"]
+    key = "target_hit" if tr is not None else "hit"
+    what = f"best close within {h} sessions reached +{tr:.0%}" if tr is not None else f"beat SPY at {h} sessions"
+    rows = []
+    for r in sorted((r for r in (m.get("outputs_history") or []) if isinstance(r, dict)), key=lambda r: str(r.get("date"))):
+        f = r.get("forward_basket_h") or r.get("forward_h") or {}
+        c = {"vintage": r.get("date"), "matures": f.get("matures"), "matured": bool(f.get("matured")),
+             "hit_rate": None, "n": None, "pass": None,
+             "basis": f"{key}_h: share of the {'core basket' if r.get('forward_basket_h') else 'list'} whose {what}"}
+        if c["matured"] and f.get("n") and f.get(key) is not None:
+            c["hit_rate"], c["n"] = f[key], f["n"]
+            c["pass"] = None if floor is None else bool(f[key] >= floor)
+        rows.append(c)
+    oc["matured_cohorts"], oc["n_vintages"] = rows, len(rows)
+    oc["next_measurable"] = min((c["matures"] for c in rows if not c["matured"] and c["matures"]), default=None)
+    oc["measure"] = {"metric": f"{key}_h", "h": h, "target_return": tr, "since": "schema v4 (2026-10-07)",
+                     "matures": "date of session h on the pick's market calendar; estimated on the NYSE holiday calendar "
+                                "(US names) or weekdays (other markets) while the vintage is young"}
 
 # ---------------- outputs ----------------
 def _read_table(src):
@@ -819,9 +1463,17 @@ def build_outputs(root, cfg):
         if d and d.get(st.get("key", "score_date")):
             stamp = d[st.get("key", "score_date")]; break
     if not stamp: stamp = meta.get("as_of") or (str(df["as_of"].dropna().max())[:10] if "as_of" in df.columns and df["as_of"].notna().any() else None)
+    # a stamp with a time ("2026-10-06T20:35:05+00:00", M-023's exporter) is a vintage DATE: history keys on it and
+    # the price panel is tz-naive (pd.Timestamp of it raised TypeError and stopped the 2026-10-07 close run's engine).
+    # The date is the stamp's own (the exporter's clock); the full stamp is kept as as_of_ts.
+    stamp_ts = None
+    if isinstance(stamp, str) and len(stamp) > 10 and re.match(r"\d{4}-\d{2}-\d{2}[T ]", stamp):
+        stamp_ts, stamp = stamp, stamp[:10]
     picks = [{"symbol": r.symbol, "rank": int(r["rank"]), "score": clean(r.score), "thesis": r.thesis,
               "basket": bool(r.basket), "name": r.get("name"), "sector": r.get("sector"),
-              "dvol_m": clean(r.get("dvol_m")), "mcap_b": clean(r.get("mcap_b"))}
+              "dvol_m": clean(r.get("dvol_m")), "mcap_b": clean(r.get("mcap_b")),
+              # the pick's market (M-001 v5 scores 22 markets): its tracking calendar and EW universe (2026-10-07)
+              **({"market": r["market"]} if isinstance(r.get("market"), str) and r["market"] else {})}
              for _, r in recs.iterrows()]
     rec_keys = keys + ["basket"] + [k for k in ("name", "sector") if k in df.columns and k not in keys]
     # the whole scored universe stays on GitHub (owner decision 2026-09-02): the site shows picks only
@@ -832,7 +1484,7 @@ def build_outputs(root, cfg):
             "columns": cols_cfg + [{"key": "basket", "label": "Basket"}],
             "recommendations": to_rows(recs, rec_keys), "basket_k": K, "n_basket": int(recs.basket.sum()),
             "full_url": full_url, "full_columns": full_cols,
-            "n_screened": int(df.screen.sum())}, picks, None
+            "n_screened": int(df.screen.sum()), **({"as_of_ts": stamp_ts} if stamp_ts else {})}, picks, None
 
 # ---------------- schema v3: classification + frequency ----------------
 """Model vs tool. The test (policy.json `classification_test`, MODEL_TIERING_POLICY.md §0) is
@@ -959,6 +1611,7 @@ def repo_links(links, repo):
 def build_model(entry):
     root = entry["path"]; card = load_json(os.path.join(root, entry.get("card", "MODEL_CARD.json")))
     if not card: return None
+    card = card_overlay(card)                     # --overlay (scratch runs only); a no-op otherwise
     m = {k: card.get(k) for k in ("id", "name", "slug", "category", "asset_class", "status", "owner",
                                     "created", "version", "versions", "materiality", "complexity",
                                     "links", "data_sources", "development", "validation")}
@@ -995,6 +1648,7 @@ def build_model(entry):
     cls = build_classification(card); m["classification"] = cls
     m["frequency"] = build_frequency(card, cls, cad)
     is_tool = cls["class"] == "tool"
+    sc = std_card(card)                           # schema v4: perf_class / horizon_sessions / benchmark / target_return
     m["policy_scope"] = ("model" if not is_tool else
                          "tool_reviewed_as_model" if cls.get("review_as_model") else "tool")
     m["card_source"] = {"discovered": bool(entry.get("discovered")), "dir": os.path.basename(root.rstrip("/"))}
@@ -1134,17 +1788,13 @@ def build_model(entry):
     appended = False
     if out and out.get("as_of") and picks and not any(h["date"] == out["as_of"] for h in hm):
         hist[m["id"]] = hm
-        wide, _ = prices()
-        i0 = wide.index.get_indexer([pd.Timestamp(out["as_of"])], method="pad")[0]
-        for p in picks:  # persist entry price at snapshot so tracking never drifts with panel edits
-            if i0 >= 0 and p["symbol"] in wide.columns:
-                v = wide.iloc[i0][p["symbol"]]
-                p["entry_close"] = None if pd.isna(v) else round(float(v), 4)
+        for p, ec in zip(picks, snapshot_closes(picks, out["as_of"])):   # persist the entry price at the snapshot
+            if ec is not False: p["entry_close"] = ec                     # so tracking never drifts with panel edits
         hm.append({"date": out["as_of"], "version": m["version"], "n": len(picks), "picks": picks})
         appended = True
     # every pick of every vintage is tracked (the excursion stats need them all); a screen-wide
     # vintage persists only its core-basket rows unless it is the latest one (v3.3)
-    tracking, n_tracked, capped = [], 0, []
+    tracking, n_tracked, capped, counts_h = [], 0, [], {}
     latest = max((h["date"] for h in hm), default=None)
     for h in hm:
         syms = [p["symbol"] if isinstance(p, dict) else p for p in h["picks"]]
@@ -1153,11 +1803,18 @@ def build_model(entry):
         bsyms = [p["symbol"] for p in h["picks"] if isinstance(p, dict) and p.get("basket")]
         h["forward_basket"] = forward_perf(bsyms, h["date"]) if bsyms else None
         h["n_basket"] = len(bsyms)
-        t = track_picks(h["picks"], h["date"])
+        t = track_picks(h["picks"], h["date"], sc["h"])
         if t is not None:
             n_tracked += len(t["slot"])
             excursions(t, slice(None), h["forward"])
             excursions(t, t["basket"], h.get("forward_basket"))
+        # schema v4: the same vintage read at the card's horizon (null when the card declares none)
+        if sc["h"]:
+            h["forward_h"], counts_h[h["date"]] = forward_h(t, sc["h"], sc["target_return"])
+            h["forward_basket_h"] = (forward_h(t, sc["h"], sc["target_return"], t["basket"])[0]
+                                     if bsyms and t is not None else None)
+        else:
+            h["forward_h"] = h["forward_basket_h"] = None
         screen = len(h["picks"]) > TRACK_SCREEN_PICKS and h["date"] != latest
         if screen: capped.append(h["date"])
         rows = tracking_rows(t, t["basket"] if screen and t is not None else None)
@@ -1184,7 +1841,7 @@ def build_model(entry):
         if cls.get("feeds"): bits.append("feeds " + ", ".join(str(x) for x in cls["feeds"]))
         s = " · ".join(bits); m["verdict_strip"] = s if len(s) <= 160 else s[:159] + "…"
     panel = m.get("monitoring_v2") if m.get("panels", {}).get("monitoring_v2", {}).get("status") == "ok" else None
-    fill_outcome(panel, m)
+    fill_outcome(panel, m, sc)
     if TEST_BREACH: inject_breach(panel, m)
     trig = eval_triggers(m, panel, (m.get("panels") or {}).get("monitoring_v2", {}).get("status"))
     if m["policy_scope"] == "tool":
@@ -1198,6 +1855,8 @@ def build_model(entry):
                           else "watch" if any(t["state"] == "watch" for t in trig) else "ok")
     m["card_issue_counts"] = {"error": sum(i["severity"] == "error" for i in issues),
                               "warn": sum(i["severity"] == "warn" for i in issues)}
+    m["perf_std"] = build_perf_std(card, m, sc, counts_h)     # schema v4 (additive)
+    m["scorecard"] = build_scorecard(card, m)
     return m
 
 def inject_breach(panel, m):
@@ -1267,6 +1926,10 @@ def split_tracking(models, as_of, track_dir, rel_root):
 def main():
     if TEST_BREACH and not OUT_PATH:
         print("--test-breach needs a scratch output path: engine_models.py --test-breach /tmp/feed.json",
+              file=sys.stderr)
+        return 2
+    if OVERLAY_PATH and not OUT_PATH:
+        print("--overlay needs a scratch output path: engine_models.py --overlay OV.json --out /tmp/feed.json",
               file=sys.stderr)
         return 2
     entries = registry_entries(REG)

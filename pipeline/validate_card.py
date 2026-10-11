@@ -18,6 +18,13 @@ classification.class must be model|tool and subtype one of ml|structural|rule|ca
 report (errors); the declared class is checked against the T1-T3 tests (warn); an override
 must carry class/by/date/why. A tool (unless review_as_model) may declare
 validation = {"status": "n/a", "note": "..."}; a production model with n/a validation is an error.
+
+Schema v4 (2026-10-07) — the metric standard: perf_class, horizon_sessions, benchmark, target_return,
+summary.features, development.period and development.performance.standard are OPTIONAL (absent = not
+declared, no issue). When present they are checked against policy.json `metric_standard` (class
+vocabulary, the key vocabulary of the declared class, units, a whole-number horizon, YYYY-MM→YYYY-MM
+periods — "not stated" on any class, "n/a" for train/test on a tool) and every finding is a WARNING
+in this wave. The engine drops a row whose key is not in its class vocabulary.
 """
 import json, os, re, sys
 from datetime import date
@@ -209,6 +216,145 @@ def _check_validation_scope(out, card):
             if not val.get(k): _iss(out, "warn", f"/validation/{k}", "missing — the inventory shows it as unrated / undated")
 
 
+# ---------------- schema v4 (2026-10-07): the metric standard ----------------
+# The vocabulary lives in policy.json `metric_standard` (one source; engine_models.py reads the same
+# object). Every check below is a WARNING in this wave: a malformed new field never blocks a card.
+PERIOD_RX = re.compile(r"^\d{4}(?:-\d{2})?\s*(?:\u2192|->)\s*\d{4}(?:-\d{2})?$")   # YYYY-MM→YYYY-MM (a year alone is accepted)
+_MS = {}
+
+
+def metric_standard(policy=None):
+    """policy["metric_standard"] when the caller's policy carries it, else the block in the policy.json
+    beside this script, else {} (the new fields are then only type-checked)."""
+    ms = policy.get("metric_standard") if isinstance(policy, dict) else None
+    if isinstance(ms, dict) and isinstance(ms.get("classes"), dict):
+        return ms
+    if "file" not in _MS:
+        try:
+            _MS["file"] = json.load(open(os.path.join(HERE, "policy.json"))).get("metric_standard") or {}
+        except Exception:
+            _MS["file"] = {}
+    return _MS["file"]
+
+
+def _is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and v not in (float("inf"), float("-inf"))
+
+
+def _check_metric_standard(out, card, policy):
+    """schema v4 fields, checked only when present; every issue is a warning."""
+    ms = metric_standard(policy)
+    classes = ms.get("classes") or {}
+    units = ms.get("units") or []
+    W = "warn"
+    pc = None
+    if "perf_class" in card:
+        raw = card["perf_class"]
+        pc = raw.strip().lower() if isinstance(raw, str) else None
+        if pc not in classes:
+            _iss(out, W, "/perf_class", f"{raw!r} is not one of {list(classes)} — the declared metrics cannot be checked")
+            pc = None
+    if "horizon_sessions" in card:
+        h = card["horizon_sessions"]
+        if h is not None and not (isinstance(h, int) and not isinstance(h, bool) and h >= 1):
+            _iss(out, W, "/horizon_sessions", f"{h!r} is not a whole number of trading sessions >= 1 (null = no forward claim)")
+    if "benchmark" in card:
+        b = card["benchmark"]
+        if b is not None and not (isinstance(b, str) and b.strip()):
+            _iss(out, W, "/benchmark", "must be a non-empty label or null")
+    if "target_return" in card:
+        t = card["target_return"]
+        if t is not None and not (_is_num(t) and t > 0):
+            _iss(out, W, "/target_return", f"{t!r} must be a positive fraction (1.5 = +150%) or null")
+        elif _is_num(t) and t > 10:
+            _iss(out, W, "/target_return", f"{t} reads as a percent — write a fraction (1.5 = +150%)")
+    feats, ok = _get(card, "summary.features")
+    if ok:
+        cap_n, cap_c = int(ms.get("max_features") or 5), int(ms.get("feature_chars") or 40)
+        if not isinstance(feats, list):
+            _iss(out, W, "/summary/features", "must be a list of short strings")
+        else:
+            if len(feats) > cap_n:
+                _iss(out, W, "/summary/features", f"{len(feats)} items exceeds the cap of {cap_n} (the engine keeps the first {cap_n})")
+            for i, f in enumerate(feats):
+                if not isinstance(f, str) or not f.strip():
+                    _iss(out, W, f"/summary/features/{i}", "must be a non-empty string")
+                elif len(f) > cap_c:
+                    _iss(out, W, f"/summary/features/{i}", f"{len(f)} chars exceeds the {cap_c}-char chip cap")
+    per, ok = _get(card, "development.period")
+    if ok:
+        if not isinstance(per, dict):
+            _iss(out, W, "/development/period", "must be an object {train, test, oos, as_of}")
+        else:
+            for k in ("train", "test"):
+                v = per.get(k)
+                fine = isinstance(v, str) and (PERIOD_RX.match(v.strip()) or v.strip().lower() == "not stated"
+                                               or (pc == "tool" and v.strip().lower() == "n/a"))
+                if k not in per:
+                    _iss(out, W, f"/development/period/{k}", "missing — write YYYY-MM→YYYY-MM or \"not stated\"")
+                elif not fine:
+                    _iss(out, W, f"/development/period/{k}", f"{v!r} is not YYYY-MM→YYYY-MM or \"not stated\""
+                         + (" (or \"n/a\" on a tool)" if pc == "tool" else ""))
+            if "oos" in per and not (isinstance(per["oos"], str) and per["oos"].strip()):
+                _iss(out, W, "/development/period/oos", "must be a short label (walk-forward yearly | holdout | none)")
+            if per.get("as_of"):
+                _check_date(out, "/development/period/as_of", per["as_of"], sev=W)
+    rows, ok = _get(card, "development.performance.standard")
+    if not ok:
+        return
+    ptr = "/development/performance/standard"
+    if not isinstance(rows, list):
+        return _iss(out, W, ptr, "must be a list of metric rows (the first row is the primary metric)")
+    if rows and "perf_class" not in card:
+        _iss(out, W, ptr, "rows declared without perf_class — their keys cannot be checked and the engine shows none")
+    elif rows and pc == "tool":
+        _iss(out, W, ptr, "a tool declares no metrics (standard = [])")
+    cap = int(ms.get("max_rows") or 5)
+    if len(rows) > cap:
+        _iss(out, W, ptr, f"{len(rows)} rows exceeds the cap of {cap} (the engine keeps the first {cap})")
+    keys = (classes.get(pc) or {}).get("keys") if pc and pc != "tool" else None
+    seen = set()
+    for i, r in enumerate(rows):
+        p = f"{ptr}/{i}"
+        if not isinstance(r, dict):
+            _iss(out, W, p, "row must be an object")
+            continue
+        k = r.get("key")
+        if keys is not None and k not in keys:
+            _iss(out, W, f"{p}/key", f"{k!r} is not a {pc} key {keys} — dropped by the engine")
+        elif k in seen:
+            _iss(out, W, f"{p}/key", f"{k!r} repeats an earlier row — dropped by the engine")
+        seen.add(k)
+        v, meas = r.get("value"), r.get("measurable")
+        if v is not None and not _is_num(v):
+            _iss(out, W, f"{p}/value", f"{v!r} must be a number or null")
+        if "measurable" not in r:
+            _iss(out, W, f"{p}/measurable", "not stated — the engine takes it from whether a value is given")
+        elif not isinstance(meas, bool):
+            _iss(out, W, f"{p}/measurable", "must be true or false")
+        if meas is False or (meas is None and v is None):
+            if not (isinstance(r.get("reason"), str) and r["reason"].strip()):
+                _iss(out, W, f"{p}/reason", "a row that is not measurable needs its reason")
+            if meas is False and v is not None:
+                _iss(out, W, f"{p}/value", "measurable is false but a value is given — the engine shows null")
+        else:
+            if meas is True and v is None:
+                _iss(out, W, f"{p}/value", "measurable is true but the value is null")
+            if not (isinstance(r.get("source"), str) and r["source"].strip()):
+                _iss(out, W, f"{p}/source", "no source — name the development/validation document the number comes from")
+        if r.get("unit") is not None and r["unit"] not in units:
+            _iss(out, W, f"{p}/unit", f"{r['unit']!r} is not one of {units}")
+        ci = r.get("ci")
+        if ci is not None and not (isinstance(ci, list) and len(ci) == 2 and all(_is_num(x) for x in ci) and ci[0] <= ci[1]):
+            _iss(out, W, f"{p}/ci", "must be [lo, hi] with lo <= hi, or null")
+        vs = r.get("vs")
+        if vs is not None and not (_is_num(vs) or (isinstance(vs, str) and vs.strip())):
+            _iss(out, W, f"{p}/vs", "must be a number, a short label or null")
+        for k2 in ("window", "source", "reason"):
+            if r.get(k2) is not None and not isinstance(r.get(k2), str):
+                _iss(out, W, f"{p}/{k2}", "must be a string")
+
+
 def validate_card(card, root, policy=None):
     """Return [{path, severity, msg}]. `root` is the model repo the card's relative paths
     resolve against. Never raises: a card this function cannot read is itself an issue."""
@@ -297,6 +443,7 @@ def validate_card(card, root, policy=None):
     if card.get("outputs") is None and not card.get("outputs_note"):
         _iss(out, "warn", "/outputs_note", "no outputs and no outputs_note — the Outputs view will say "
              "'This entry publishes no ranked list.'")
+    _check_metric_standard(out, card, policy)          # schema v4: warnings only, and only for fields present
     return out
 
 
