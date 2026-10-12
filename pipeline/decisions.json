@@ -143,6 +143,22 @@
    "opened": "2026-10-12",
    "decided": null,
    "decision": null
+  },
+  {
+   "id": "D-010",
+   "model_id": "M-011",
+   "title": "Add a short-interest decile-10 veto to the Daily Picks screen?",
+   "question": "The Markets tape now carries the FINRA days-to-cover decile (si_decile, 2026-10-13). The validated finding (si_dtc_decile_underperformance: decile 10 lagged decile 1 by 1.19pp over 21 sessions vs SPY, t −11.2, monotonic, 5 of 6 years) says decile-10 names underperform. M-011 is a 10-session screen whose candidates are not filtered on it. Adding the veto is a model change (card condition, version bump, forward scoreboard split before/after); the hook point is engine_picks.py:551 beside the existing H&L veto, flag beside use_hl_veto in TRACKS (L238/L248).",
+   "options": [
+    "Add the veto as a new track variant and score it forward beside the current track for 60 sessions before switching",
+    "Add the veto to the live track now",
+    "Show the decile as a column on Picks only, no veto"
+   ],
+   "recommendation": "Variant first: the finding is a 21-session effect measured on the whole tape, not on this screen's candidates; let the forward scoreboard decide.",
+   "status": "open",
+   "opened": "2026-10-13",
+   "decided": null,
+   "decision": null
   }
  ]
 }
