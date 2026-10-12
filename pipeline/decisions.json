@@ -1,6 +1,6 @@
 {
  "version": "1.0",
- "note": "Owner decision queue — open governance calls surfaced by validations and reviews. Rendered at #mrm/decisions; per-model counts as decisions_open.",
+ "note": "Owner decision queue — open governance calls surfaced by validations and reviews. Rendered at #mrm/decisions; per-model counts as decisions_open. D-007..D-009 added 2026-10-12 by the site assessment (state/ASSESSMENT_2026-10_STATE.md in sp500-dashboard).",
  "items": [
   {
    "id": "D-001",
@@ -93,6 +93,54 @@
    "recommendation": "Split; the board is a calculator, the chip is the model.",
    "status": "open",
    "opened": "2026-09-03",
+   "decided": null,
+   "decision": null
+  },
+  {
+   "id": "D-007",
+   "model_id": "M-021",
+   "title": "Retire the Swing Target Odds shadow job now, or run it to a stop rule?",
+   "question": "M-021 is rated NOT FIT and has run in SHADOW for 23 vintages with a mean excess of −2.65pp vs SPY (naive s.e. ±0.25; a Newey-West s.e. will be wider). The daily 09:05/11:05 jobs still spend nightly minutes and Hub attention on a model the evidence has already judged. The 2026-10-12 site assessment recommends retiring it; M-023 keeps its pre-registered 60-session RED rule.",
+   "options": [
+    "Retire now: disable the launchd job, mark the card retired, keep the vintages as the record",
+    "Run to a stop rule: pre-register N more vintages and a threshold, then decide",
+    "Keep as is"
+   ],
+   "recommendation": "Retire now — the verdict is already NOT FIT and no pre-registered rule is waiting on more data.",
+   "status": "open",
+   "opened": "2026-10-12",
+   "decided": null,
+   "decision": null
+  },
+  {
+   "id": "D-008",
+   "model_id": "M-019",
+   "title": "Promote the realized-vol forecaster from shadow columns to the live VRP / expected-move basis?",
+   "question": "M-019 (HAR-RV) beats the naive 20-day realized vol at 5/21/63 days (p ≤ 2.2e-8) and was deliberately left validated-not-deployed. The assessment lane adds a nightly --deploy mode and shadow columns on the Options Scanner (RV fcst 21d, VRP model). Making it the basis of the shipped VRP, Exp Move and Strategy Board P(model) changes three production numbers at once.",
+   "options": [
+    "Shadow columns only until 60 matured sessions of QLIKE monitoring exist, then promote",
+    "Promote now on the validation record",
+    "Keep validated-not-deployed"
+   ],
+   "recommendation": "Shadow first: the card's monitoring plan was 'not yet designed'; promote after the first 60 matured sessions show the forecast beating naive out of sample on this universe.",
+   "status": "open",
+   "opened": "2026-10-12",
+   "decided": null,
+   "decision": null
+  },
+  {
+   "id": "D-009",
+   "model_id": "M-003",
+   "title": "Consensus Upside and Rating columns on the Fundamentals face vs the no-consensus rule",
+   "question": "docs/ENHANCEMENTS_2026-09.md §6 records fair value, upside and consensus targets as rejected outright, and the Models face shows fair value only as greyed context under an owner amendment. The Fundamentals face still ranks and shades consensus Upside and Rating as ordinary columns (app.js ≈ L11459–11460).",
+   "options": [
+    "Keep, but demote to greyed context like the Models face (not sortable, no heat)",
+    "Remove both columns",
+    "Keep as is and record the exception"
+   ],
+   "recommendation": "Demote to greyed context: consistent with the Models face and the recorded rule, and nothing on the platform validates consensus targets.",
+   "status": "open",
+   "opened": "2026-10-12",
    "decided": null,
    "decision": null
   }
