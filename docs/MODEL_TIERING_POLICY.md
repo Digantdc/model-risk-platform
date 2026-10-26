@@ -1,4 +1,4 @@
-# Model Tiering & Lifecycle Policy — personal trading-model platform (v1.2, 2026-10-07)
+# Model Tiering & Lifecycle Policy — personal trading-model platform (v1.5, 2026-10-26)
 
 Aligned to SR 26-2 (Federal Reserve, Apr 2026, successor to SR 11-7): validation and review
 intensity scale with **materiality** and **complexity**; cadence is risk-driven rather than a
@@ -48,6 +48,29 @@ inventory, models listed first. Reasoning and worked examples: `docs/MODEL_VS_TO
 | High | Drives ≥25% of deployed capital, or sizes/exits positions automatically, or errors are hard to reverse (options, leverage), or feeds other models |
 | Medium | Drives 5-25% of capital or a dedicated sleeve; human review before every trade; errors reversible within a month |
 | Low | Research/screening only, <5% of capital, or informational overlay to a human process |
+
+### 1a. Structural discount (v1.5, 2026-10-26 — owner decision D-001)
+Machine form: `pipeline/policy.json → materiality_discount`. Materiality drops **one level, High → Medium**,
+when all three hold:
+1. the entry is a **structural model** (`classification.subtype = structural`) or a **tool reviewed as a
+   model** (`classification.review_as_model = true`, the DQM case of §0 rule (c));
+2. the card declares **`classification.fitted_parameters = "none"`**: no number is estimated from data by
+   fitting or optimisation (regression/ML coefficients, weights, a calibration map, a threshold tuned on a
+   backtest, rule (b)). Data-selected design choices that are frozen and re-examined only at re-validation
+   (a base period, a horizon) go in `classification.frozen_choices`, so the data contact stays visible;
+3. the card declares **`materiality.human_reviewed = true`**: a person reviews every decision the output
+   informs, nothing is sized, entered or exited automatically, and the positions are reversible within a
+   month (no options, no leverage).
+
+Only High is discounted, and never to Low (Low is defined by use). `ml` and `rule` subtypes never qualify.
+Why: the High triggers "feeds other models" and "≥25% of capital" price how far an error travels. A
+deterministic engine has no estimation error, overfit or parameter drift for monthly PSI, an outcome loop or a
+challenger to catch; its errors are implementation or assumption errors, caught by reconciliation (round-trip
+asserts, nightly QA identities) and the dated review. Automatic sizing and hard-to-reverse exposure stay High.
+The card keeps the literal reading as `materiality.base_rating` and the effective one as `materiality.rating`;
+the engine recomputes the rating (`validate_card.materiality_discount`) and flags a card that disagrees.
+First applied 2026-10-26: M-002 (High → Medium, Tier 1 → 2) and T-001 (flagged `review_as_model` by D-002;
+High → Medium, Tier 3).
 
 ## 2. Complexity rating
 | Rating | Criteria (any one qualifies) |

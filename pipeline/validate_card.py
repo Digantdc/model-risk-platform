@@ -25,6 +25,13 @@ declared, no issue). When present they are checked against policy.json `metric_s
 vocabulary, the key vocabulary of the declared class, units, a whole-number horizon, YYYY-MM→YYYY-MM
 periods — "not stated" on any class, "n/a" for train/test on a tool) and every finding is a WARNING
 in this wave. The engine drops a row whose key is not in its class vocabulary.
+
+Policy 1.5 (2026-10-26, decision D-001) — the structural materiality discount. materiality_discount()
+below is the ONE implementation (engine_models.py tiers on its rating): a structural model, or a tool
+reviewed as a model, that declares classification.fitted_parameters = "none" and
+materiality.human_reviewed = true drops High → Medium (policy.json `materiality_discount`). The new card
+fields are checked as warnings (materiality.base_rating outside the levels is an error, like rating), and
+a card whose materiality.rating disagrees with the derived rating gets a warning — the tier uses the derived one.
 """
 import json, os, re, sys
 from datetime import date
@@ -216,6 +223,76 @@ def _check_validation_scope(out, card):
             if not val.get(k): _iss(out, "warn", f"/validation/{k}", "missing — the inventory shows it as unrated / undated")
 
 
+# ---------------- policy 1.5 (2026-10-26, D-001): structural materiality discount ----------------
+FITTED_PARAMETERS = ("none", "fitted")
+_DISCOUNT_FIELDS = (("classification", "fitted_parameters"), ("classification", "frozen_choices"),
+                    ("materiality", "base_rating"), ("materiality", "human_reviewed"))
+
+
+def materiality_discount(card, policy=None):
+    """The effective materiality rating under policy.json `materiality_discount` (pure, no I/O).
+
+    Returns {rating, base_rating, declared_rating, agrees, engaged, discount}. `rating` is what the tier
+    uses: the discount's `to` when every check passes, else base_rating (= materiality.rating when the
+    card declares no base_rating). `engaged` = the card declares at least one of the discount fields;
+    `discount` = {id, label, policy, applied, from, to, checks} (None when the policy has no discount)."""
+    policy = policy or {}
+    mat = card.get("materiality") if isinstance(card.get("materiality"), dict) else {}
+    c = card.get("classification") if isinstance(card.get("classification"), dict) else {}
+    declared = mat.get("rating")
+    base = mat.get("base_rating") or declared
+    engaged = any(k in (card.get(sec) if isinstance(card.get(sec), dict) else {}) for sec, k in _DISCOUNT_FIELDS)
+    d = policy.get("materiality_discount") if isinstance(policy.get("materiality_discount"), dict) else None
+    if not d:
+        return {"rating": base, "base_rating": base, "declared_rating": declared, "agrees": declared == base,
+                "engaged": engaged, "discount": None}
+    el = d.get("eligible") or {}
+    eff = _effective_class(card)
+    checks = {
+        "method": bool((eff == "model" and c.get("subtype") in (el.get("model_subtypes") or [])) or
+                       (eff == "tool" and el.get("tool_review_as_model") and c.get("review_as_model") is True)),
+        "fitted_parameters_none": c.get("fitted_parameters") == el.get("fitted_parameters", "none"),
+        "human_reviewed": (mat.get("human_reviewed") is True) if el.get("human_reviewed", True) else True,
+        "base_is_" + str(d.get("from", "High")).lower(): base == d.get("from", "High"),
+    }
+    applied = all(checks.values())
+    rating = d.get("to", "Medium") if applied else base
+    return {"rating": rating, "base_rating": base, "declared_rating": declared, "agrees": declared == rating,
+            "engaged": engaged,
+            "discount": {"id": d.get("id"), "label": d.get("label"), "policy": policy.get("version"),
+                         "applied": applied, "from": base, "to": rating, "checks": checks}}
+
+
+def _check_materiality_discount(out, card, policy):
+    c = card.get("classification") if isinstance(card.get("classification"), dict) else {}
+    mat = card.get("materiality") if isinstance(card.get("materiality"), dict) else {}
+    fp = c.get("fitted_parameters")
+    tests = c.get("tests") if isinstance(c.get("tests"), dict) else {}
+    if "fitted_parameters" in c:
+        if fp not in FITTED_PARAMETERS:
+            _iss(out, "warn", "/classification/fitted_parameters", f"{fp!r} is not one of {list(FITTED_PARAMETERS)}")
+        elif fp == "none" and c.get("subtype") == "ml":
+            _iss(out, "warn", "/classification/fitted_parameters", "'none' on an 'ml' subtype — an ML/Stat model fits coefficients")
+        elif fp == "none" and c.get("subtype") == "rule" and tests.get("fitted_to_data") is True:
+            _iss(out, "warn", "/classification/fitted_parameters",
+                 "'none' on a rule fitted to data — a data-tuned threshold is a fitted parameter, never a frozen choice (rule b)")
+        elif fp == "none" and tests.get("fitted_to_data") is True and not c.get("frozen_choices"):
+            _iss(out, "warn", "/classification/frozen_choices",
+                 "fitted_to_data = true beside fitted_parameters = 'none' — list the frozen data-selected choices")
+        elif fp == "fitted" and tests.get("fitted_to_data") is False:
+            _iss(out, "warn", "/classification/tests/fitted_to_data", "fitted_parameters = 'fitted' but fitted_to_data = false")
+    fc = c.get("frozen_choices")
+    if fc is not None and not (isinstance(fc, list) and all(isinstance(x, str) and x.strip() for x in fc)):
+        _iss(out, "warn", "/classification/frozen_choices", "must be a list of non-empty strings")
+    if "human_reviewed" in mat and not isinstance(mat["human_reviewed"], bool):
+        _iss(out, "warn", "/materiality/human_reviewed", f"expected bool, got {type(mat['human_reviewed']).__name__}")
+    r = materiality_discount(card, policy)
+    if mat.get("rating") is not None and not r["agrees"]:
+        why = "structural discount applies" if (r["discount"] or {}).get("applied") else "no discount applies"
+        _iss(out, "warn", "/materiality/rating",
+             f"{mat.get('rating')!r} disagrees with the policy-derived {r['rating']!r} ({why}) — the tier uses {r['rating']!r}")
+
+
 # ---------------- schema v4 (2026-10-07): the metric standard ----------------
 # The vocabulary lives in policy.json `metric_standard` (one source; engine_models.py reads the same
 # object). Every check below is a WARNING in this wave: a malformed new field never blocks a card.
@@ -376,6 +453,7 @@ def validate_card(card, root, policy=None):
             _iss(out, "warn", _ptr(path), "recommended key is missing — the panel falls back to derived values")
 
     for lvl_key, path in (("materiality_levels", "materiality.rating"),
+                          ("materiality_levels", "materiality.base_rating"),      # policy 1.5
                           ("complexity_levels", "complexity.rating")):
         levels = policy.get(lvl_key)
         v, ok = _get(card, path)
@@ -438,6 +516,7 @@ def validate_card(card, root, policy=None):
     _check_classification(out, card)
     _check_frequency(out, card)
     _check_validation_scope(out, card)
+    _check_materiality_discount(out, card, policy)      # policy 1.5 (D-001)
     if "components" in card and not isinstance(card["components"], list):
         _iss(out, "error", "/components", "components must be a list")
     if card.get("outputs") is None and not card.get("outputs_note"):

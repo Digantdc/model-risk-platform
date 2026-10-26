@@ -674,3 +674,30 @@ had no US name, so `forward_basket` was null), M-022 has India/Korea shadow list
   are the slot's own market's.
 - UI: "Results by vintage" explains EW univ as the picks' own-market universe; the Picks cell's hover lists the
   priced count per market and the EW cell's hover the per-market pieces when a list spans several.
+
+## schema v4.4 (2026-10-26) — structural materiality discount (policy.json 1.5, owner decision D-001; additive, `schema_version` stays 3)
+
+Why: §1 of the tiering policy rated a deterministic engine High on "feeds other models" / "≥25% of capital" exactly like an
+ML model, although it has no estimation error, overfit or drift for PSI, an outcome loop or a challenger to catch.
+policy.json `materiality_discount` (id `structural_no_fit`) now drops **High → Medium** (never to Low) when the entry is a
+structural model or a tool with `review_as_model = true`, AND the card declares the two fields below.
+
+### Card keys (optional; absent = not declared = no discount)
+| Key | Meaning |
+|---|---|
+| `classification.fitted_parameters` | `"none"` \| `"fitted"`. A fitted parameter is estimated from data by fitting/optimisation (coefficients, weights, a calibration map, a backtest-tuned threshold) and re-estimated on a retrain. |
+| `classification.frozen_choices` | list of strings: discrete design choices compared on data once and frozen (a base period, a horizon); why `tests.fitted_to_data` may stay true beside `fitted_parameters = "none"`. A tuned threshold is never a frozen choice. |
+| `materiality.base_rating` | the rating §1 returns before any discount (defaults to `rating`). |
+| `materiality.human_reviewed` | `true` = every decision it informs is human-reviewed, nothing auto-sized/entered/exited, positions reversible within a month. |
+| `materiality.rating` | the EFFECTIVE rating the tier uses; must equal the policy-derived one (warning otherwise, and the derived one wins). |
+
+### Feed (entry level)
+`materiality` keeps the card's text and gains `base_rating`, `declared_rating` and `discount` = `{id, label, policy, applied,
+from, to, checks{method, fitted_parameters_none, human_reviewed, base_is_high}}` — `null` for a card that declares none of
+the keys. `tier` = `tier_matrix[effective rating | complexity]`. One implementation: `validate_card.materiality_discount()`,
+used by the engine and the validator (`base_rating` outside the levels = error; the other checks warn).
+
+### Measured 2026-10-26 (scratch run, 40 entries)
+Tier changes: **M-002** High → Medium, Tier 1 → 2 (D-001); **T-001** Low × Low (Tier 4) → base High, effective Medium × Low
+(Tier 3) once flagged `review_as_model` (D-002). New entry **M-029** (FX Trend chip, split from T-011 by D-006) at Tier 4.
+No other entry moves: M-002 was the only High card, and T-001 is the only other card that declares the keys.

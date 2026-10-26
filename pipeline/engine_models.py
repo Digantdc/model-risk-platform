@@ -80,6 +80,13 @@ equal-weight universe return, pick-weighted across markets, the pieces in `forwa
 when the source table carries one; older picks take their symbol's universe.csv region. US-only vintages read exactly
 as before (the US calendar is the old panel's index).
 
+Structural materiality discount (2026-10-26, policy.json 1.5, owner decision D-001). The tier is looked up on the
+EFFECTIVE materiality from validate_card.materiality_discount() (one implementation, shared with the validator): a
+structural model, or a tool reviewed as a model, whose card declares classification.fitted_parameters = "none" and
+materiality.human_reviewed = true drops High → Medium. The feed's `materiality` keeps the card's text and gains
+base_rating, declared_rating and `discount` {id, label, policy, applied, from, to, checks} (null for a card that
+declares none of the discount fields), so the literal reading stays visible beside the effective one.
+
 Usage:
     python3 pipeline/engine_models.py                      # write the real feed
     python3 pipeline/engine_models.py --test-breach /tmp/x.json
@@ -105,7 +112,7 @@ SCHEMA_VERSION = 3      # v3 (2026-09-03): classification / frequency / outputs_
                         # (v4 2026-10-07, the metric standard, is additive: the number stays 3 — MODELS_SCHEMA.md)
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from validate_card import validate_card, status_kind, metric_standard      # noqa: E402  (needs HERE on the path first)
+from validate_card import validate_card, status_kind, metric_standard, materiality_discount  # noqa: E402  (needs HERE on the path first)
 ARGS = sys.argv[1:]
 
 def _nan_safe(o):
@@ -1628,7 +1635,13 @@ def build_model(entry):
     m["links"]["github"] = m["links"].get("github") or entry.get("github")
     own_repo = own_repo_url(m["links"]["github"], entry)
     if own_repo: m["links"] = repo_links(m["links"], own_repo)
-    key = f"{(card.get('materiality') or {}).get('rating')}|{(card.get('complexity') or {}).get('rating')}"
+    # policy 1.5 (D-001): tier on the EFFECTIVE materiality — the structural discount lives in validate_card
+    md = materiality_discount(card, POLICY)
+    if isinstance(m.get("materiality"), dict):
+        m["materiality"] = dict(m["materiality"], rating=md["rating"], base_rating=md["base_rating"],
+                                declared_rating=md["declared_rating"],
+                                discount=md["discount"] if md["engaged"] else None)
+    key = f"{md['rating']}|{(card.get('complexity') or {}).get('rating')}"
     tier = POLICY["tier_matrix"].get(key, 3); cad = POLICY["cadence"][str(tier)]
     lr = card.get("cadence", {}).get("last_retrain"); lv_card = card.get("cadence", {}).get("last_validation")
     # Phase B E4: on some cards the validation report is newer than cadence.last_validation (a
@@ -1850,7 +1863,8 @@ def build_model(entry):
                 t["note"] = "not applicable — tool (classification.class = tool, review_as_model = false)"
     if isinstance(panel, dict): panel["triggers"] = trig    # contracted home: monitoring_v2.triggers
     m["triggers"] = trig                                    # mirror, so a panel-less model still reports
-    m["alerts"] = alerts_for(m, trig)
+    # D-007 (2026-10-26): a retired entry keeps its trigger read as the record but raises no alert
+    m["alerts"] = [] if m.get("status_kind") == "retired" else alerts_for(m, trig)
     m["trigger_state"] = ("breach" if any(t["state"] == "breach" for t in trig)
                           else "watch" if any(t["state"] == "watch" for t in trig) else "ok")
     m["card_issue_counts"] = {"error": sum(i["severity"] == "error" for i in issues),

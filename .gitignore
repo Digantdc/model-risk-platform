@@ -2,3 +2,7 @@ __pycache__/
 .DS_Store
 # local pre-edit snapshots (may carry machine-specific paths) stay out of git
 state/snapshots/*.pre-*
+
+# decisions_store.py write lock
+pipeline/decisions.json.lock
+pipeline/decisions.json.tmp

@@ -1,6 +1,6 @@
 {
- "version": "1.4",
- "effective": "2026-10-08",
+ "version": "1.5",
+ "effective": "2026-10-26",
  "note": "Single source of the tiering matrix, cadence table, definitions and monitoring triggers. Lifted out of engine_models.py so the policy is data, not code; docs/MODEL_TIERING_POLICY.md is the prose of the same object and must be edited with it.",
  "materiality_levels": [
   "High",
@@ -22,6 +22,33 @@
   "Low|High": 3,
   "Low|Medium": 3,
   "Low|Low": 4
+ },
+ "materiality_discount": {
+  "id": "structural_no_fit",
+  "label": "Structural, no fitted parameters",
+  "since": "1.5",
+  "effective": "2026-10-26",
+  "decision": "D-001 (owner, chat, 2026-10-26)",
+  "from": "High",
+  "to": "Medium",
+  "rule": "Materiality drops one level, High → Medium, when ALL hold: (1) the entry is a structural model (classification.subtype = structural) or a tool reviewed as a model (classification.review_as_model = true); (2) the card declares classification.fitted_parameters = \"none\"; (3) the card declares materiality.human_reviewed = true. Only High is discounted, and never to Low: Low is defined by use (research/screening, <5% of capital), which a property of the method cannot change. ml and rule subtypes never qualify (they fit parameters by definition, rule (b)). Complexity is untouched.",
+  "why": "§1's High triggers 'feeds other models' and '≥25% of capital' price how far an error travels. A deterministic engine has no estimation error, overfit or parameter drift for monthly PSI, an outcome loop or a challenger to catch: its errors are implementation or assumption errors, caught by reconciliation (round-trip asserts, nightly QA identities) and by the dated review on the tier clock. Automatic sizing or exits and hard-to-reverse exposure (options, leverage) are not discounted, condition (3), because that risk does not depend on how the output was produced.",
+  "eligible": {
+   "model_subtypes": [
+    "structural"
+   ],
+   "tool_review_as_model": true,
+   "fitted_parameters": "none",
+   "human_reviewed": true
+  },
+  "card_fields": {
+   "classification.fitted_parameters": "\"none\" | \"fitted\". A fitted parameter is a number estimated from data by fitting or optimisation — regression/ML coefficients, weights, a calibration map, a threshold or cut-off tuned on a backtest (rule b) — that a retrain would re-estimate. \"none\" = every number is a stated assumption, a convention, a market/vendor input or a frozen choice listed in frozen_choices. Absent = not declared, so no discount.",
+   "classification.frozen_choices": "list of strings: discrete design choices (a base period, a horizon, a lookback among a few alternatives) compared on data once, frozen, and re-examined only at re-validation, never retrained. Listing them keeps the data contact visible; it is why tests.fitted_to_data may stay true beside fitted_parameters = \"none\". A tuned decision threshold is a fitted parameter, never a frozen choice.",
+   "materiality.base_rating": "the rating §1's criteria return before any discount; rating = base_rating when absent.",
+   "materiality.human_reviewed": "true when a person reviews every decision the output informs before it is acted on, nothing is sized, entered or exited automatically, and the positions it informs are reversible within a month (no options or leverage).",
+   "materiality.rating": "the EFFECTIVE rating, the one the tier uses. The engine recomputes it from base_rating and the fields above; a card whose rating disagrees gets a card_issues warning and the derived rating is used."
+  },
+  "engine": "validate_card.materiality_discount() is the one implementation; engine_models.py build_model() tiers on its rating and writes materiality {rating (effective), base_rating, declared_rating, discount {id, label, policy, applied, from, to, checks}} into the feed (discount = null for a card that declares none of the fields)."
  },
  "cadence": {
   "1": {
@@ -46,7 +73,7 @@
   }
  },
  "definitions": {
-  "materiality": "High: ≥25% of capital, automatic sizing/exits, hard-to-reverse (options/leverage), or feeds other models. Medium: 5-25% or a dedicated sleeve, human review per trade. Low: research/screening, <5%.",
+  "materiality": "High: ≥25% of capital, automatic sizing/exits, hard-to-reverse (options/leverage), or feeds other models. Medium: 5-25% or a dedicated sleeve, human review per trade. Low: research/screening, <5%. Structural discount (v1.5, D-001): a structural model or a tool reviewed as a model that declares no fitted parameters and human-reviewed use drops High → Medium (materiality_discount).",
   "complexity": "High: ML ensemble/deep model, point-in-time data engineering, calibration layer, ≥30 features, regime-dependent, ≥2 upstream pipelines. Medium: <30 features, single source, no calibration; tuned rule engines. Low: deterministic screens/ratios.",
   "tiers": {
    "1": "Highest risk — monthly retrain, 6-month independent re-validation, monthly PSI + outcome loop + champion/challenger.",
@@ -462,7 +489,8 @@
   "1.1 (2026-09-03): classification_test (model vs tool), regulations[] placeholder + row shape, verification note.",
   "1.2 (2026-10-07): metric_standard (perf_class key vocabularies, units, live rules) for the schema-v4 metric standard; outcome_floor measures target_hit_h / hit_h at the card's horizon_sessions (legacy hit150 for a card without one).",
   "1.3 (2026-10-08): metric_standard v2 — classifier keys gini, ks, bss, recall_k, f1_k; ranker key icir; max_rows 6; engine-derived gini and bss rows appended after the declared rows.",
-  "1.4 (2026-10-08): metric_standard v3 — lift_k (classifier, ranker; engine-derived as precision@k ÷ base rate) and spread_h (ranker, decile spread in pp); unit ×; max_rows 7; perf_std.live gains a Newey–West excess_h_se (naive kept as excess_h_se_naive) and list turnover (neutral)."
+  "1.4 (2026-10-08): metric_standard v3 — lift_k (classifier, ranker; engine-derived as precision@k ÷ base rate) and spread_h (ranker, decile spread in pp); unit ×; max_rows 7; perf_std.live gains a Newey–West excess_h_se (naive kept as excess_h_se_naive) and list turnover (neutral).",
+  "1.5 (2026-10-26): materiality_discount 'structural_no_fit' (owner decision D-001) — a structural model or a tool reviewed as a model with classification.fitted_parameters = \"none\" and materiality.human_reviewed = true drops High → Medium (never to Low); new card fields fitted_parameters, frozen_choices, base_rating, human_reviewed; engine tiers on the derived rating. M-002 (feeds M-003, informs the value sleeve) moves High → Medium, Tier 1 → 2; T-001, flagged review_as_model under D-002, reads High (feeds three models) → Medium, Tier 3."
  ],
  "regulations_source": "docs/MODEL_VS_TOOL_AND_REGULATIONS.md §3 (Sep 2026 snapshot, research lane); url = primary source from §5, null where §5 lists none (Australia)."
 }

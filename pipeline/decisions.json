@@ -1,6 +1,6 @@
 {
- "version": "1.0",
- "note": "Owner decision queue — open governance calls surfaced by validations and reviews. Rendered at #mrm/decisions; per-model counts as decisions_open. D-007..D-009 added 2026-10-12 by the site assessment (state/ASSESSMENT_2026-10_STATE.md in sp500-dashboard).",
+ "version": "1.1",
+ "note": "Owner decision queue — open governance calls surfaced by validations and reviews. Rendered at #mrm/decisions (Approve / Reject / choose an option on localhost; read-only on the public site); per-model counts as decisions_open. Written only through pipeline/decisions_store.py (locked, atomic, history kept). recommended_option is 1-based; status open|decided; verdict approved|other|rejected; action.state todo|doing|waiting|done|none.",
  "items": [
   {
    "id": "D-001",
@@ -13,10 +13,42 @@
     "Override on the card only"
    ],
    "recommendation": "Amend the policy with the structural discount so deterministic engines are not tiered like ML models, then M-002 lands in Tier 2.",
-   "status": "open",
+   "status": "decided",
    "opened": "2026-09-03",
-   "decided": null,
-   "decision": null
+   "decided": "2026-10-26",
+   "decision": "Approved: Add a 'structural, no fitted parameters' discount to the policy → Medium, Tier 2",
+   "recommended_option": 2,
+   "verdict": "approved",
+   "chosen_option": 2,
+   "decided_via": "chat",
+   "note": "Owner approved all ten recommendations in chat, 2026-10-26",
+   "action": {
+    "state": "done",
+    "summary": "Policy 1.5 structural discount live in policy.json, the policy doc and the engine; M-002 High→Medium, Tier 1→2 (12m revalidation)",
+    "updated": "2026-10-26",
+    "evidence": "policy.json 1.5 materiality_discount (structural_no_fit); docs/MODEL_TIERING_POLICY.md §1a; validate_card.materiality_discount() used by engine_models.build_model; M-002 card base_rating High, rating Medium, fitted_parameters none + 2 frozen_choices, human_reviewed true; scratch engine run 40 entries: tier changes M-002 1→2, T-001 4→3 (D-002), M-029 new (D-006), T-005 2 (dec-options lane), nothing else; tests/test_dec_governance.py 16 passed"
+   },
+   "history": [
+    {
+     "at": "2026-10-26T12:41:01+08:00",
+     "event": "approved",
+     "option": 2,
+     "via": "chat",
+     "note": "Owner approved all ten recommendations in chat, 2026-10-26"
+    },
+    {
+     "at": "2026-10-26T12:46:30+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-10-26T13:06:35+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
+    }
+   ]
   },
   {
    "id": "D-002",
@@ -28,10 +60,42 @@
     "Keep as plain data tool; rely on qa_checks.py"
    ],
    "recommendation": "Flag it; the QA report already exists, so the cost is a dated correctness review, not new work.",
-   "status": "open",
+   "status": "decided",
    "opened": "2026-09-03",
-   "decided": null,
-   "decision": null
+   "decided": "2026-10-26",
+   "decision": "Approved: Flag review_as_model = true (tiered like a model, correctness review on cadence)",
+   "recommended_option": 1,
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner approved all ten recommendations in chat, 2026-10-26",
+   "action": {
+    "state": "done",
+    "summary": "T-001 flagged review_as_model = true; base High (feeds 3 models) → Medium via policy 1.5, Tier 4→3; dated correctness review 2026-10-26",
+    "updated": "2026-10-26",
+    "evidence": "T-001 MODEL_CARD.json validation status reviewed, rating FIT FOR PURPOSE — WITH CONDITIONS, date 2026-10-26, next 2028-10-26 + quarterly QA-record check 2027-01-26; evidence qa_report.json as_of 2026-10-23: C2 29/29, C5 24/24, C6 45/45, C7 7/7 OK; C3 AMBER 6 Finland rises; C12 AMBER India 943/1,117; tape 15,632 rows, rev_g null 481; conditions C1/C2 owner Digant due 2027-01-26"
+   },
+   "history": [
+    {
+     "at": "2026-10-26T12:41:01+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner approved all ten recommendations in chat, 2026-10-26"
+    },
+    {
+     "at": "2026-10-26T12:50:59+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-10-26T13:06:36+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
+    }
+   ]
   },
   {
    "id": "D-003",
@@ -44,10 +108,48 @@
     "Leave as is"
    ],
    "recommendation": "Measure how often the OI gate binds first; if it binds on fewer than 5% of names, replace it with the spread gate.",
-   "status": "open",
+   "status": "decided",
    "opened": "2026-09-03",
-   "decided": null,
-   "decision": null
+   "decided": "2026-10-26",
+   "decision": "Approved: Flag T-005 review_as_model and measure how often the gate binds",
+   "recommended_option": 1,
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner approved all ten recommendations in chat, 2026-10-26",
+   "action": {
+    "state": "done",
+    "summary": "Measured: the OI gate binds on 10.9% of M-004 tags / 11.1% of M-005 candidates (> 5%), so it was kept, not replaced; T-005 flagged review_as_model. Keep-or-remove logged as D-011",
+    "updated": "2026-10-26",
+    "evidence": "state/snapshots/dec-options_20261026/oi_gate_measure.json; models/T-005/MODEL_CARD.json + VALIDATION.md"
+   },
+   "history": [
+    {
+     "at": "2026-10-26T12:41:01+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner approved all ten recommendations in chat, 2026-10-26"
+    },
+    {
+     "at": "2026-10-26T12:42:56+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-10-26T12:57:59+08:00",
+     "event": "action",
+     "state": "waiting",
+     "via": "lane"
+    },
+    {
+     "at": "2026-10-26T13:11:18+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "cli"
+    }
+   ]
   },
   {
    "id": "D-004",
@@ -60,10 +162,42 @@
     "Keep refitting and downgrade M-006 to research"
    ],
    "recommendation": "Freeze the validated coefficients now; schedule the rolling-refit validation as the next M-006 experiment.",
-   "status": "open",
+   "status": "decided",
    "opened": "2026-09-03",
-   "decided": null,
-   "decision": null
+   "decided": "2026-10-26",
+   "decision": "Approved: Freeze the validated coefficients in the engine",
+   "recommended_option": 1,
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner approved all ten recommendations in chat, 2026-10-26",
+   "action": {
+    "state": "done",
+    "summary": "M-006 v1.2: nightly HAR-RV now runs the validated frozen set (10.132/0.033/0.094/0.589, fit 2021-08→2024-08); refit only behind --har-refit-experiment; M-006-E1 rolling-refit validation registered on the card",
+    "updated": "2026-10-26",
+    "evidence": "engine_option_lenses.py (har_forecast frozen, _frozen_oos_monitor, har_refit_experiment); option_lenses.json regenerated 2026-10-26 13:05 SGT, coef_version frozen-2024-08-14-3083451fe418; switch on 423 names: rv_fcst median -2.29 / mean -3.08 vol pts, 142 move >5 pts, V read flips 65, headline Read flips 54 (Vol rich 240->267); frozen OOS since 2024-08 RMSE 20.63 vs naive 22.33, QLIKE 0.368 vs 0.509, bias -3.24; models/M-006/MODEL_CARD.json v1.2 + CHG_2026-10-26_D-004.md; tests/test_option_lenses_frozen_har.py 6 passed"
+   },
+   "history": [
+    {
+     "at": "2026-10-26T12:41:01+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner approved all ten recommendations in chat, 2026-10-26"
+    },
+    {
+     "at": "2026-10-26T12:48:27+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-10-26T13:05:42+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
+    }
+   ]
   },
   {
    "id": "D-005",
@@ -75,10 +209,42 @@
     "Leave until the next scheduled re-audit"
    ],
    "recommendation": "Re-run now; it is a single detached job and every options card cites it.",
-   "status": "open",
+   "status": "decided",
    "opened": "2026-09-03",
-   "decided": null,
-   "decision": null
+   "decided": "2026-10-26",
+   "decision": "Approved: Re-run engine_options_audit.py in the next options session and refresh the cards",
+   "recommended_option": 1,
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner approved all ten recommendations in chat, 2026-10-26",
+   "action": {
+    "state": "done",
+    "summary": "Re-ran the options tag audit (detached, no IBKR): as_of 2026-09-24 is the newest gradeable date for inputs through 2026-10-23, so the run was never stale. It is already scheduled after every chain refresh. The output now states inputs_through, and the M-004, M-005 and T-006 cards cite this run.",
+    "updated": "2026-10-26",
+    "evidence": "web/data/options_audit.json as_of 2026-09-24 / inputs_through 2026-10-23 / fwd_sessions 21; 175,722 symbol-days, 667 names, baseline +1.65; 5 of 8 EDGE; rows byte-identical to the scheduled 10-24 run (log data/manual_options_audit_2026-10-26*.log). Scheduled: run_options.sh:358 + run_options_fix.sh:43. engine_options_audit.py v1.1 (T-006) + tests/test_options_audit_inputs_through.py. Cards refreshed: M-004, M-005, T-006 (+VALIDATION.md addendum). IV%ile<=10 lower bound fell to +0.16 (was +1.57 in the cited 07-31 run)."
+   },
+   "history": [
+    {
+     "at": "2026-10-26T12:41:01+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner approved all ten recommendations in chat, 2026-10-26"
+    },
+    {
+     "at": "2026-10-26T12:42:56+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-10-26T13:06:18+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
+    }
+   ]
   },
   {
    "id": "D-006",
@@ -91,10 +257,42 @@
     "Keep as tool with the signal noted"
    ],
    "recommendation": "Split; the board is a calculator, the chip is the model.",
-   "status": "open",
+   "status": "decided",
    "opened": "2026-09-03",
-   "decided": null,
-   "decision": null
+   "decided": "2026-10-26",
+   "decision": "Approved: Split: keep the board a tool and register the Trend chip as its own rule model",
+   "recommended_option": 2,
+   "verdict": "approved",
+   "chosen_option": 2,
+   "decided_via": "chat",
+   "note": "Owner approved all ten recommendations in chat, 2026-10-26",
+   "action": {
+    "state": "done",
+    "summary": "FX board split: T-011 stays tool · calculator (feeds M-029); Trend chip registered as rule model M-029, NOT VALIDATED, Tier 4",
+    "updated": "2026-10-26",
+    "evidence": "models/M-029/MODEL_CARD.json + DEVELOPMENT.md + VALIDATION.md (override class model by owner, test_class tool); t = −6.9 claim unreproduced (engine_fx_insights.py 'unreproduced'); pre-registered fx_trend_fade_dxy NULL: +0.15pp, 95% CI −0.15..+0.47pp, q 0.50, n 1,718 (insights_basetable_fx.json 2026-10-20); app.js tooltips at Δ1M/ATR and Carry 20d still quote −0.39%/t −6.9 — edit handed to main"
+   },
+   "history": [
+    {
+     "at": "2026-10-26T12:41:01+08:00",
+     "event": "approved",
+     "option": 2,
+     "via": "chat",
+     "note": "Owner approved all ten recommendations in chat, 2026-10-26"
+    },
+    {
+     "at": "2026-10-26T12:55:08+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-10-26T13:06:36+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
+    }
+   ]
   },
   {
    "id": "D-007",
@@ -107,10 +305,42 @@
     "Keep as is"
    ],
    "recommendation": "Retire now — the verdict is already NOT FIT and no pre-registered rule is waiting on more data.",
-   "status": "open",
+   "status": "decided",
    "opened": "2026-10-12",
-   "decided": null,
-   "decision": null
+   "decided": "2026-10-26",
+   "decision": "Approved: Retire now: disable the launchd job, mark the card retired, keep the vintages as the record",
+   "recommended_option": 1,
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner approved all ten recommendations in chat, 2026-10-26",
+   "action": {
+    "state": "done",
+    "summary": "M-021 retired: launchd job booted out, plist kept in LaunchAgents/retired/, card retired (D-007), 33 vintages kept; status and PSI monitor no longer expect it",
+    "updated": "2026-10-26",
+    "evidence": "launchctl bootout gui/501/com.digant.swingodds.daily rc 0; ~/Library/LaunchAgents/retired/com.digant.swingodds.daily.plist; swing-odds-model/MODEL_CARD.json status retired + retired{} block; cockpit/ops_status.py swo subjob removed (bin/cockpit status: models = m022d, m022g); monitor_psi.py skips retired cards; engine_models.py raises no alerts for retired entries (M-021 alert gone in scratch feed); record: 33 vintages 2026-09-04→10-23, live −1.52pp ± 0.77 NW over 23 matured"
+   },
+   "history": [
+    {
+     "at": "2026-10-26T12:41:01+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner approved all ten recommendations in chat, 2026-10-26"
+    },
+    {
+     "at": "2026-10-26T12:59:44+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-10-26T13:06:36+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
+    }
+   ]
   },
   {
    "id": "D-008",
@@ -123,10 +353,43 @@
     "Keep validated-not-deployed"
    ],
    "recommendation": "Shadow first: the card's monitoring plan was 'not yet designed'; promote after the first 60 matured sessions show the forecast beating naive out of sample on this universe.",
-   "status": "open",
+   "status": "decided",
    "opened": "2026-10-12",
-   "decided": null,
-   "decision": null
+   "decided": "2026-10-26",
+   "decision": "Approved: Shadow columns only until 60 matured sessions of QLIKE monitoring exist, then promote",
+   "recommended_option": 1,
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner approved all ten recommendations in chat, 2026-10-26",
+   "action": {
+    "state": "waiting",
+    "summary": "M-019 stays shadow; pre-registered promotion gate live on the nightly --deploy path (append-only per-session QLIKE record + status); 0/60 matured, 7 live sessions counted since 2026-10-15",
+    "updated": "2026-10-26",
+    "evidence": "pipeline/rv_promotion_monitor.py (new) called by model_rv_deploy.deploy(); data/rv_promotion_sessions.csv + data/rv_promotion_status.json; gate: first 60 matured sessions, pooled QLIKE fcst_21/naive < 1, one-sided DM p<0.05 (NW L=20, HLN), pool+ext ratios <1, no recent breach; else extend to 120 then fail; M-019 card v1.2 (monitoring.promotion, 3 monitoring_series, C4) + CHG_2026-10-26_D-008.md; rv_forecast rows/VRP/Exp Move/Strategy Board unchanged; tests 22 passed",
+    "until": "60 matured live sessions of QLIKE monitoring (≈ 2027-02-10 if no nightly run is missed)"
+   },
+   "history": [
+    {
+     "at": "2026-10-26T12:41:01+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner approved all ten recommendations in chat, 2026-10-26"
+    },
+    {
+     "at": "2026-10-26T12:48:27+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-10-26T13:05:42+08:00",
+     "event": "action",
+     "state": "waiting",
+     "via": "lane"
+    }
+   ]
   },
   {
    "id": "D-009",
@@ -139,10 +402,42 @@
     "Keep as is and record the exception"
    ],
    "recommendation": "Demote to greyed context: consistent with the Models face and the recorded rule, and nothing on the platform validates consensus targets.",
-   "status": "open",
+   "status": "decided",
    "opened": "2026-10-12",
-   "decided": null,
-   "decision": null
+   "decided": "2026-10-26",
+   "decision": "Approved: Keep, but demote to greyed context like the Models face (not sortable, no heat)",
+   "recommended_option": 1,
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner approved all ten recommendations in chat, 2026-10-26",
+   "action": {
+    "state": "done",
+    "summary": "Fundamentals face: consensus Upside and Rating are grey context — no heat, no sort (menu says why)",
+    "updated": "2026-10-26",
+    "evidence": "web/app.js column defs (ctx flag) + sortColOf/openFilterMenu guard; app.js?v=469; verified on localhost"
+   },
+   "history": [
+    {
+     "at": "2026-10-26T12:41:01+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner approved all ten recommendations in chat, 2026-10-26"
+    },
+    {
+     "at": "2026-10-26T12:50:08+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "cli"
+    },
+    {
+     "at": "2026-10-26T12:51:57+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "cli"
+    }
+   ]
   },
   {
    "id": "D-010",
@@ -155,10 +450,150 @@
     "Show the decile as a column on Picks only, no veto"
    ],
    "recommendation": "Variant first: the finding is a 21-session effect measured on the whole tape, not on this screen's candidates; let the forward scoreboard decide.",
-   "status": "open",
+   "status": "decided",
    "opened": "2026-10-13",
+   "decided": "2026-10-26",
+   "decision": "Approved: Add the veto as a new track variant and score it forward beside the current track for 60 sessions before switching",
+   "recommended_option": 1,
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner approved all ten recommendations in chat, 2026-10-26",
+   "action": {
+    "state": "waiting",
+    "summary": "SI decile-10 veto runs as a paired shadow variant (base vs si_veto arms) in the nightly close job; live track unchanged; pre-registered harm-test rule applied mechanically",
+    "updated": "2026-10-26",
+    "evidence": "engine_picks.py VARIANTS['si_veto'] + run_variants (close job 06:15/08:15 via run_close_refresh.sh); data/picks_variant_log.json -> web/data/picks_variants.json; first night 2026-10-23 bar logged (pick 10-26); M-011 v1.1, card C4/C5; tests/test_picks_si_veto.py 21 pass; PIT replay 2021-09..2026-10 (state/si_veto_measure.json): qd D10 candidates -0.62pp W2 alpha (t -3.4), touch -3.5pp (t -5.2); mom touch -8.5pp (t -4.3); pick level +0.08pp/night (t 0.44), 5.9% of picks D10; live log 4 of 58 US picks D10. Blocker found: live US list logged 4 of 34 sessions since 09-05 (freshness gate), fix in st",
+    "until": "60 forward sessions of the SI-veto shadow variant (60th night 2027-01-20; W2 read ≈ 2027-02-04)"
+   },
+   "history": [
+    {
+     "at": "2026-10-26T12:41:01+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner approved all ten recommendations in chat, 2026-10-26"
+    },
+    {
+     "at": "2026-10-26T12:42:47+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-10-26T13:18:26+08:00",
+     "event": "action",
+     "state": "waiting",
+     "via": "lane"
+    },
+    {
+     "at": "2026-10-26T13:18:41+08:00",
+     "event": "action",
+     "state": "waiting",
+     "via": "lane"
+    }
+   ]
+  },
+  {
+   "id": "D-011",
+   "model_id": "T-005",
+   "title": "Keep the OI ≥ 5,000 gate in M-004 / M-005 now that it binds on ~11% of names?",
+   "question": "D-003's measurement (2026-10-23): OI is now on 424 of 485 rows (the 127-of-4,021 figure predates the cut to optionable names). The OI leg alone changes 53 of 485 M-004 tags (10.9%) and blocks 46 of 415 M-005 candidates (11.1%), above the 5% bar, so the gate was kept. With it off, M-005 still returns the same 6 picks and all 66 logged picks had OI ≥ 5,070. The spread gate cannot replace it yet: atm_spread_pct is null on every row because the walks finish after the US close (bid = ask = 0). Missing OI passes in M-004 but fails in M-005; on the 10-12 TradingView-fallback day 26 of 31 blocked names were blocked only for missing OI.",
+   "options": [
+    "Keep the gate in both; record the missing-OI rule by use — tags pass (descriptive), picks fail (no liquidity evidence, no entry)",
+    "Keep the gate and make missing OI fail in both models",
+    "Remove the OI gate from both and rely on the spread gate once live quotes exist"
+   ],
+   "recommendation": "Keep it with the rule recorded by use: coverage is now 424/485, so the gate no longer screens on a sampling artifact, and failing a pick on missing liquidity data is the conservative side for a trade entry.",
+   "recommended_option": 1,
+   "status": "open",
+   "opened": "2026-10-26",
    "decided": null,
-   "decision": null
+   "decision": null,
+   "source": "follow-up of D-003",
+   "history": [
+    {
+     "at": "2026-10-26T13:11:18+08:00",
+     "event": "opened",
+     "via": "cli",
+     "source": "follow-up of D-003"
+    }
+   ]
+  },
+  {
+   "id": "D-012",
+   "model_id": "T-005",
+   "title": "Options chain pipeline materiality: Medium (Tier 2, as set) or High (Tier 1, policy literal)?",
+   "question": "D-003 flagged T-005 review_as_model. Read literally, policy §1 rates it High (Tier 1). The lane set Medium (Tier 2) to match M-004 / M-005, the models it gates. The D-001 structural discount cannot apply: it excludes anything that touches options or leverage.",
+   "options": [
+    "Medium, Tier 2 — a data tool is never more material than the models it feeds; record it as a card override with that reason",
+    "High, Tier 1, as the policy reads"
+   ],
+   "recommendation": "Medium: a pipeline cannot carry more risk than the models that consume it, and both of those are Medium.",
+   "recommended_option": 1,
+   "status": "open",
+   "opened": "2026-10-26",
+   "decided": null,
+   "decision": null,
+   "source": "follow-up of D-003",
+   "history": [
+    {
+     "at": "2026-10-26T13:11:18+08:00",
+     "event": "opened",
+     "via": "cli",
+     "source": "follow-up of D-003"
+    }
+   ]
+  },
+  {
+   "id": "D-013",
+   "model_id": "T-001",
+   "title": "Should the structural discount also cover tools reviewed as models?",
+   "question": "Policy 1.5 (D-001) drops materiality High → Medium only when the entry is structural (or a tool flagged review_as_model), declares fitted_parameters none, and is human-reviewed with nothing auto-sized and no options or leverage. Including review_as_model tools is what puts T-001 (fundamentals pipeline, D-002) in Tier 3; without it, T-001 is Tier 2.",
+   "options": [
+    "Yes — keep it as built (T-001 Tier 3)",
+    "No — models only (T-001 Tier 2)"
+   ],
+   "recommendation": "Yes: the point of D-001 is that deterministic engines with no fitted parameters are not tiered like ML models, and T-001 is exactly that; its quarterly QA check stays on cadence either way.",
+   "recommended_option": 1,
+   "status": "open",
+   "opened": "2026-10-26",
+   "decided": null,
+   "decision": null,
+   "source": "follow-up of D-001 / D-002",
+   "history": [
+    {
+     "at": "2026-10-26T13:11:18+08:00",
+     "event": "opened",
+     "via": "cli",
+     "source": "follow-up of D-001 / D-002"
+    }
+   ]
+  },
+  {
+   "id": "D-014",
+   "model_id": "M-006",
+   "title": "Run the rolling-refit experiment M-006-E1 now rather than on cadence?",
+   "question": "D-004 froze the validated HAR-RV coefficients (M-006 v1.2). Out of sample (2024-08 → 2026-09) the frozen set beats naive (QLIKE 0.368 vs 0.509) but runs low: bias −3.24 vol pts, −4.10 over the last 252 sessions, where EWMA beats it (QLIKE 0.268 vs 0.297). The switch flipped 54 headline Reads (Fair → Vol rich 30), partly from that bias. M-006-E1 (rolling refit on the chronological split, Diebold-Mariano on QLIKE) is registered on the card.",
+   "options": [
+    "Run M-006-E1 now and decide refit vs frozen on its result",
+    "Run it on the normal cadence"
+   ],
+   "recommendation": "Run it now: the frozen set is the validated one, but a known 3–4 point low bias is moving live Reads, and E1 is the test that settles whether the refit should come back.",
+   "recommended_option": 1,
+   "status": "open",
+   "opened": "2026-10-26",
+   "decided": null,
+   "decision": null,
+   "source": "follow-up of D-004",
+   "history": [
+    {
+     "at": "2026-10-26T13:11:18+08:00",
+     "event": "opened",
+     "via": "cli",
+     "source": "follow-up of D-004"
+    }
+   ]
   }
  ]
 }
