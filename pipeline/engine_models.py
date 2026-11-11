@@ -814,6 +814,28 @@ def bucket_now(r):
 
 TRACK_SCREEN_PICKS = 500   # a vintage with more picks than this is a screen, not a pick list (v3.3)
 
+SPLITS_PATH = os.path.join(DATA, "run_state", "split_events.json")
+_splits = {}
+
+def split_scale(sym, d0):
+    """Factor a persisted entry_close is divided by (2026-11-11). bar_repair.py re-seeds a line whose stored history
+    is k x TradingView's (a split, reverse split or spin-off the nightly 25% guard refused) and logs k with the old
+    store's last bar in data/run_state/split_events.json. snapshot_closes persists a number only when the store had
+    a bar at the snapshot session d0, and the old store had none after `last_bar_before`, so an entry is on the old
+    scale exactly when d0 <= last_bar_before: it is divided by k, as the panel was. Without this, APH's 158.55
+    entry against the re-seeded ~80 close read as a -50% pick."""
+    if "ev" not in _splits:
+        try:
+            _splits["ev"] = json.load(open(SPLITS_PATH))
+        except (OSError, ValueError):
+            _splits["ev"] = {}
+    f = 1.0
+    for e in (_splits["ev"].get(sym) or []) if sym else []:
+        lb, k = e.get("last_bar_before"), e.get("factor")
+        if lb and k and pd.Timestamp(d0) <= pd.Timestamp(lb):
+            f *= float(k)
+    return f
+
 def track_picks(picks, start, h=None):
     """Tracking arrays for one snapshot: one slot per pick the panel prices, in pick order; None when the snapshot
     predates every calendar. A market that has not traded since the snapshot date (China over Golden Week) is left out
@@ -843,6 +865,8 @@ def track_picks(picks, start, h=None):
         hi = np.nanargmax(A, axis=0); lo = np.nanargmin(A, axis=0)
         first_px = A[ok.argmax(axis=0), j].tolist()                  # the first close, when no entry_close was persisted
         ec = [picks[k].get("entry_close") if isinstance(picks[k], dict) else None for k in ks]
+        ec = [e / split_scale(picks[k].get("symbol"), idx[i0]) if isinstance(e, (int, float)) and e else e
+              for k, e in zip(ks, ec)]                               # a persisted price follows a later re-seed
         entry = np.array([float(e or f) for e, f in zip(ec, first_px)], dtype=float)
         dts = idx[i0:].values.astype("datetime64[D]")                # this market's sessions since the snapshot
         last_px = A[last, j]
