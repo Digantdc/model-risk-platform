@@ -14,7 +14,9 @@ sys.path.insert(0, os.path.join(M022, "code")); import wf_m022 as W
 meta = json.load(open(os.path.join(M022, "results", "dataset_a_meta.json")))
 A = [f for f in meta["features"] if f not in ("dv20_med", "hist_days", "n_names")]
 EDG = ["days_since_earn", "exp_days_to_earn", "earn_window", "earn_recent", "earn_covered", "ins_net_90", "ins_nbuy_90"]
-d = pd.read_parquet(os.path.join(M022, "data", "dataset_m022.parquet"), columns=["fdate", "symbol", "daily", "matured_21", "y21", "dv20_med"] + A)
+TRAIN_FROM = pd.Timestamp(os.environ.get("TRAIN_FROM", "2016-01-01"))   # memory: the box is shared; same model in both arms
+d = pd.read_parquet(os.path.join(M022, "data", "dataset_m022.parquet"), columns=["fdate", "symbol", "daily", "matured_21", "y21", "dv20_med"] + A,
+                    filters=[("fdate", ">=", TRAIN_FROM)])
 for c in d.columns:
     if d[c].dtype == "float64": d[c] = d[c].astype("float32")
 d = d.sort_values(["fdate", "symbol"]).reset_index(drop=True)
@@ -58,13 +60,12 @@ X = W.rank_transform(d, A)
 from xgboost import XGBRegressor
 m = XGBRegressor(n_estimators=500, max_depth=4, learning_rate=0.03, subsample=0.8, colsample_bytree=0.6, min_child_weight=200, reg_lambda=5.0, tree_method="hist", n_jobs=6, random_state=7, objective="reg:pseudohubererror")
 m.fit(X[tr.to_numpy()], np.clip(d.y21[tr].to_numpy(), -0.5, 0.5))
-Xs = X[te.to_numpy()].copy()
-dd = d.loc[te, ["fdate", "symbol", "y21"] + EDG].copy()
-p_stale = m.predict(Xs)
-dfr = fresh.loc[te].copy(); 
-for c in EDG: dd[c] = dfr[c].to_numpy()
-Xf = Xs.copy(); Xf[EDG] = dd.groupby("fdate")[EDG].rank(pct=True).astype("float32").to_numpy()
-p_fresh = m.predict(Xf)
+# fresh arm: the 7 features are replaced in BOTH train and test (coverage changed with the CIK map, so mixing would be out-of-distribution)
+Xf_all = X.copy()
+Xf_all[EDG] = fresh.assign(fdate=d.fdate.to_numpy()).groupby("fdate")[EDG].rank(pct=True).astype("float32").to_numpy()
+m2 = XGBRegressor(**m.get_params()); m2.fit(Xf_all[tr.to_numpy()], np.clip(d.y21[tr].to_numpy(), -0.5, 0.5))
+dd = d.loc[te, ["fdate", "symbol", "y21"]].copy()
+p_stale = m.predict(X[te.to_numpy()]); p_fresh = m2.predict(Xf_all[te.to_numpy()])
 res = {}
 for tag, p in (("stale", p_stale), ("fresh", p_fresh)):
     z = pd.DataFrame({"fdate": dd.fdate.to_numpy(), "score": p, "y": dd.y21.to_numpy()}).dropna()
@@ -73,6 +74,7 @@ for tag, p in (("stale", p_stale), ("fresh", p_fresh)):
                 "ic_by_month": {str(k_): round(float(v), 4) for k_, v in ic.groupby(pd.to_datetime(ic.index).to_period("M")).mean().items()}}
 res["pred_rank_corr_stale_vs_fresh_after_0905"] = float(pd.Series(p_stale[(dd.fdate >= "2026-09-05").to_numpy()]).corr(pd.Series(p_fresh[(dd.fdate >= "2026-09-05").to_numpy()]), method="spearman"))
 imp = pd.Series(m.feature_importances_, index=A); res["edgar_feature_importance_share"] = float(imp[EDG].sum() / imp.sum())
+imp2 = pd.Series(m2.feature_importances_, index=A); res["edgar_feature_importance_share_fresh"] = float(imp2[EDG].sum() / imp2.sum())
 res["staleness_by_month"] = tab.to_dict(orient="index"); res["peak_rss_GB"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6, 2)
 json.dump(res, open(os.path.join(OUT, "edgar_recheck_m022.json"), "w"), indent=1, default=str)
 print(json.dumps({k_: v for k_, v in res.items() if k_ not in ("staleness_by_month",)}, default=str)[:3000]); print(tab.to_string())
