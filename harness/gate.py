@@ -7,7 +7,7 @@ THRESHOLDS = {"dsr_min": 0.95, "pbo_max": 0.20}
 SHADOW_MIN = {"forecaster": {"sessions": 60}, "ranker": {"matured_vintages": 12}, "event": {"events": 150}}
 
 
-def evaluate(report: dict, model_class: str, shadow: dict | None = None, kill_switch: str | None = None,
+def evaluate(report: dict, model_class: str, shadow: dict | None = None, kill_switch_declared: bool = False, killed: bool = False,
              psi_wired: bool = False, replicated: bool = False) -> dict:
     shadow = shadow or {}
     r = report
@@ -27,7 +27,7 @@ def evaluate(report: dict, model_class: str, shadow: dict | None = None, kill_sw
     need = SHADOW_MIN.get(model_class, {})
     ok_sh = all(shadow.get(k, 0) >= v for k, v in need.items())
     add("G8_shadow_minimum", ok_sh, shadow, need)
-    add("G9_kill_switch", bool(kill_switch) and os.path.exists(kill_switch or ""), kill_switch, "kill-switch file path exists")
+    add("G9_kill_switch", kill_switch_declared and not killed, {"declared": kill_switch_declared, "killed": killed}, "card declares kill_switch (killswitch.py convention) and model is not halted")
     add("G10_psi_wired", psi_wired, psi_wired, "PSI bands 0.10/0.25 wired to the Hub")
     passed = all(c["pass"] for c in crit)
     return {"model_id": r.get("model_id"), "config": r.get("config"), "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),

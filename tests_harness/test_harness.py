@@ -2,7 +2,7 @@
 import os, sys, tempfile
 import numpy as np, pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from harness import splits, stats, benchmarks, prereg, pit, gate, costs, run
+from harness import splits, stats, benchmarks, prereg, pit, gate, costs, run, killswitch, card, diagnostics
 
 rng = np.random.default_rng(0)
 
@@ -84,5 +84,24 @@ def test_end_to_end():
     print("cost per side bps @ $5M/$500M ADV:", costs.per_side_bps([5e6, 5e8]).round(1))
 
 
+def test_killswitch_card_diag():
+    with tempfile.TemporaryDirectory() as t:
+        kd = os.path.join(t, "kill"); os.makedirs(kd); repo = os.path.join(t, "repo"); os.makedirs(os.path.join(repo, "state"))
+        assert not killswitch.status("M-X", repo, kd)["killed"]
+        open(os.path.join(repo, "state", "KILL"), "w").write("monitor RED\n")
+        st = killswitch.status("M-X", repo, kd); assert st["killed"] and st["reason"] == "monitor RED"
+        try: killswitch.assert_live("M-X", repo, kd); raise SystemExit("kill not enforced")
+        except SystemExit as e: assert "halted" in str(e)
+        os.remove(os.path.join(repo, "state", "KILL")); open(os.path.join(kd, "ALL.kill"), "w").write("")
+        assert killswitch.status("M-Y", None, kd)["killed"]
+    assert killswitch.card_declares({"kill_switch": "state/KILL"}) and not killswitch.card_declares({})
+    rep = {"model_id": "T", "config": "c", "horizon": 21, "k": 10, "card_rows": [{"key": "rank_ic", "value": 0.02, "ci": [0.0, 0.04]}],
+           "gate": {"decision": "STAY_IN_SHADOW", "failed": ["G3_dsr"]}}
+    b = card.to_card_block(rep); assert b["rows"][0]["key"] == "rank_ic" and "rating" not in b
+    y = pd.Series(np.arange(12.0)); dts = pd.Series(np.repeat([1, 2, 3], 4))
+    sh = diagnostics.shuffle_within_date(y, dts); assert sorted(sh[:4]) == [0, 1, 2, 3] and sorted(sh[4:8]) == [4, 5, 6, 7]
+    print("kill switch, card block, within-date shuffle ok")
+
+
 if __name__ == "__main__":
-    test_purge(); test_leak_detected(); test_dsr_pbo_noise(); test_pit(); test_end_to_end(); print("ALL OK")
+    test_purge(); test_leak_detected(); test_dsr_pbo_noise(); test_pit(); test_end_to_end(); test_killswitch_card_diag(); print("ALL OK")
