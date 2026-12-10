@@ -668,6 +668,18 @@
      "option": 1,
      "via": "chat",
      "note": "Owner 2026-12-10 in chat: go ahead with the recommendation on each open decision"
+    },
+    {
+     "at": "2026-12-10T23:53:14+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-12-11T00:14:06+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
     }
    ],
    "verdict": "approved",
@@ -675,9 +687,10 @@
    "decided_via": "chat",
    "note": "Owner 2026-12-10 in chat: go ahead with the recommendation on each open decision",
    "action": {
-    "state": "todo",
-    "summary": "Run M-006-E1 now and decide refit vs frozen on its result",
-    "updated": "2026-12-10"
+    "state": "done",
+    "summary": "M-006-E1 PASS (run 2026-12-11): refit-YZ QLIKE 0.334 vs frozen 0.380, DM 6.61 p<0.001, 9/9 blocks no worse, hurdle IC 0.143 vs 0.124, no heat-cell tier lost; v1.3 NOT shipped - owner decision D-016 opened (ship refit as v1.3 / keep frozen)",
+    "updated": "2026-12-11",
+    "evidence": "models/M-006/experiments/E1_PREREG.json; models/M-006/experiments/E1_20261210.json; models/M-006/experiments/E1_20261210.md; models/M-006/MODEL_CARD.json development.next_experiment_result; models/M-006/VALIDATION.md section 9"
    }
   },
   {
@@ -721,6 +734,31 @@
     "summary": "Retire both now (cards + status), feeds stay descriptive, UI cut-over as a follow-up",
     "updated": "2026-12-10"
    }
+  },
+  {
+   "id": "D-016",
+   "model_id": "M-006",
+   "title": "Ship the rolling Yang-Zhang HAR refit as M-006 v1.3? (M-006-E1 passed)",
+   "question": "M-006-E1, the pre-registered walk-forward run under D-014, passed all four conditions. Out of time on 372,317 symbol-days (2024-08-14 to 2026-11-09, 9 blocks of 63 sessions), the Yang-Zhang HAR re-fitted every 63 sessions on the trailing 3 years scored QLIKE 0.334 against the frozen set's 0.380 (Diebold-Mariano 6.61, one-sided p < 0.001), was better in 9 of 9 blocks, ranked rich vol better (hurdle rank IC 0.143 vs 0.124) and lost no heat-cell tier. Its low bias is about half the frozen set's (-1.09 vs -2.21 vol pts; last 252 sessions -2.02 vs -3.45). Shipping it lifts rv_fcst on most names, so some Vol rich reads return to Fair. Ship the refit procedure as M-006 v1.3, or keep the frozen set?",
+   "options": [
+    "Ship the refit procedure as M-006 v1.3",
+    "Keep the frozen set"
+   ],
+   "recommendation": "Ship it exactly as tested: re-fit every 63 sessions (not nightly, as v1.1 did) on the trailing 3 years with the 21-session purge, coefficients fixed and versioned between re-fits, and keep the champion monitor running against the frozen set and EWMA. It beat the frozen set in every block with better ranking and half the bias. Separately, the hurdle > 8 heat cell no longer holds its test-half edge on data through November under either hurdle, so a re-run of the registered grid (condition C5) is due whichever option is chosen.",
+   "recommended_option": 1,
+   "status": "open",
+   "opened": "2026-12-11",
+   "decided": null,
+   "decision": null,
+   "source": "follow-up of D-014",
+   "history": [
+    {
+     "at": "2026-12-11T00:12:38+08:00",
+     "event": "opened",
+     "via": "cli",
+     "source": "follow-up of D-014"
+    }
+   ]
   }
  ]
 }
