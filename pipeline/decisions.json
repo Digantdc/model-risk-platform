@@ -506,10 +506,10 @@
    ],
    "recommendation": "Keep it with the rule recorded by use: coverage is now 424/485, so the gate no longer screens on a sampling artifact, and failing a pick on missing liquidity data is the conservative side for a trade entry.",
    "recommended_option": 1,
-   "status": "open",
+   "status": "decided",
    "opened": "2026-10-26",
-   "decided": null,
-   "decision": null,
+   "decided": "2026-12-10",
+   "decision": "Approved: Keep the gate in both; record the missing-OI rule by use — tags pass (descriptive), picks fail (no liquidity evidence, no entry)",
    "source": "follow-up of D-003",
    "history": [
     {
@@ -517,8 +517,31 @@
      "event": "opened",
      "via": "cli",
      "source": "follow-up of D-003"
+    },
+    {
+     "at": "2026-12-10T23:45:28+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner 2026-12-10 in chat: go ahead with the recommendation on each open decision"
+    },
+    {
+     "at": "2026-12-10T23:49:26+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "chat"
     }
-   ]
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner 2026-12-10 in chat: go ahead with the recommendation on each open decision",
+   "action": {
+    "state": "done",
+    "summary": "Gate kept in M-004 and M-005; missing-OI rule recorded by use (tags pass, picks fail) on the T-005 card (condition C2 closed, findings resolved), the M-004 card (limitation refreshed: 424/485 coverage, 53 tags) and at both code sites as comments; code already behaved this way, so no output changes",
+    "updated": "2026-12-10",
+    "evidence": "models/T-005/MODEL_CARD.json; models/M-004/MODEL_CARD.json; pipeline/engine_options.py strategy_tag; pipeline/engine_options_picks.py MIN_OI"
+   }
   },
   {
    "id": "D-012",
@@ -531,10 +554,10 @@
    ],
    "recommendation": "Medium: a pipeline cannot carry more risk than the models that consume it, and both of those are Medium.",
    "recommended_option": 1,
-   "status": "open",
+   "status": "decided",
    "opened": "2026-10-26",
-   "decided": null,
-   "decision": null,
+   "decided": "2026-12-10",
+   "decision": "Approved: Medium, Tier 2 — a data tool is never more material than the models it feeds; record it as a card override with that reason",
    "source": "follow-up of D-003",
    "history": [
     {
@@ -542,8 +565,31 @@
      "event": "opened",
      "via": "cli",
      "source": "follow-up of D-003"
+    },
+    {
+     "at": "2026-12-10T23:45:29+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner 2026-12-10 in chat: go ahead with the recommendation on each open decision"
+    },
+    {
+     "at": "2026-12-10T23:49:26+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "chat"
     }
-   ]
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner 2026-12-10 in chat: go ahead with the recommendation on each open decision",
+   "action": {
+    "state": "done",
+    "summary": "T-005 stays Medium / Tier 2, recorded as a card override (materiality.override: policy reading High, rating Medium, decision D-012, why) with a note in policy section 1a; validate_card 0/0",
+    "updated": "2026-12-10",
+    "evidence": "models/T-005/MODEL_CARD.json materiality; model-risk-platform/docs/MODEL_TIERING_POLICY.md 1a"
+   }
   },
   {
    "id": "D-013",
@@ -556,10 +602,10 @@
    ],
    "recommendation": "Yes: the point of D-001 is that deterministic engines with no fitted parameters are not tiered like ML models, and T-001 is exactly that; its quarterly QA check stays on cadence either way.",
    "recommended_option": 1,
-   "status": "open",
+   "status": "decided",
    "opened": "2026-10-26",
-   "decided": null,
-   "decision": null,
+   "decided": "2026-12-10",
+   "decision": "Approved: Yes — keep it as built (T-001 Tier 3)",
    "source": "follow-up of D-001 / D-002",
    "history": [
     {
@@ -567,8 +613,31 @@
      "event": "opened",
      "via": "cli",
      "source": "follow-up of D-001 / D-002"
+    },
+    {
+     "at": "2026-12-10T23:45:30+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner 2026-12-10 in chat: go ahead with the recommendation on each open decision"
+    },
+    {
+     "at": "2026-12-10T23:49:27+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "chat"
     }
-   ]
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner 2026-12-10 in chat: go ahead with the recommendation on each open decision",
+   "action": {
+    "state": "done",
+    "summary": "Discount scope kept as built: tools reviewed as models qualify (policy.json eligible.tool_review_as_model = true, decision line updated); T-001 stays Tier 3 (discount applied, validate_card 0/0); policy section 1a and the T-001 card record the confirmation",
+    "updated": "2026-12-10",
+    "evidence": "model-risk-platform/pipeline/policy.json materiality_discount; model-risk-platform/docs/MODEL_TIERING_POLICY.md 1a; models/T-001/MODEL_CARD.json"
+   }
   },
   {
    "id": "D-014",
@@ -581,10 +650,10 @@
    ],
    "recommendation": "Run it now: the frozen set is the validated one, but a known 3–4 point low bias is moving live Reads, and E1 is the test that settles whether the refit should come back.",
    "recommended_option": 1,
-   "status": "open",
+   "status": "decided",
    "opened": "2026-10-26",
-   "decided": null,
-   "decision": null,
+   "decided": "2026-12-10",
+   "decision": "Approved: Run M-006-E1 now and decide refit vs frozen on its result",
    "source": "follow-up of D-004",
    "history": [
     {
@@ -592,8 +661,24 @@
      "event": "opened",
      "via": "cli",
      "source": "follow-up of D-004"
+    },
+    {
+     "at": "2026-12-10T23:45:30+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner 2026-12-10 in chat: go ahead with the recommendation on each open decision"
     }
-   ]
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner 2026-12-10 in chat: go ahead with the recommendation on each open decision",
+   "action": {
+    "state": "todo",
+    "summary": "Run M-006-E1 now and decide refit vs frozen on its result",
+    "updated": "2026-12-10"
+   }
   },
   {
    "id": "D-015",

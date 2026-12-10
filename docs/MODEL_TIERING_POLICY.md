@@ -63,6 +63,10 @@ when all three hold:
    month (no options, no leverage).
 
 Only High is discounted, and never to Low (Low is defined by use). `ml` and `rule` subtypes never qualify.
+Scope confirmed 2026-12-10 (owner decision D-013): condition 1 deliberately includes tools reviewed as models
+(T-001 therefore stays Tier 3). A tool that fails condition 3 (options or leverage downstream) is never
+discounted; owner decision D-012 rates such a data tool at the level of the models it feeds (T-005: Medium,
+recorded as a card override).
 Why: the High triggers "feeds other models" and "≥25% of capital" price how far an error travels. A
 deterministic engine has no estimation error, overfit or parameter drift for monthly PSI, an outcome loop or a
 challenger to catch; its errors are implementation or assumption errors, caught by reconciliation (round-trip

@@ -28,7 +28,7 @@
   "label": "Structural, no fitted parameters",
   "since": "1.5",
   "effective": "2026-10-26",
-  "decision": "D-001 (owner, chat, 2026-10-26)",
+  "decision": "D-001 (owner, chat, 2026-10-26); scope incl. tools reviewed as models confirmed D-013 (owner, chat, 2026-12-10)",
   "from": "High",
   "to": "Medium",
   "rule": "Materiality drops one level, High → Medium, when ALL hold: (1) the entry is a structural model (classification.subtype = structural) or a tool reviewed as a model (classification.review_as_model = true); (2) the card declares classification.fitted_parameters = \"none\"; (3) the card declares materiality.human_reviewed = true. Only High is discounted, and never to Low: Low is defined by use (research/screening, <5% of capital), which a property of the method cannot change. ml and rule subtypes never qualify (they fit parameters by definition, rule (b)). Complexity is untouched.",
