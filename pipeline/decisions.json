@@ -759,6 +759,61 @@
      "source": "follow-up of D-014"
     }
    ]
+  },
+  {
+   "id": "D-017",
+   "model_id": "M-030",
+   "title": "Retire the M-030 Intraday Trade Ranker: stop its shadow job and take the #intraday page down?",
+   "question": "M-030 was validated NOT FIT on 2026-11-04 (pre-registered 10:30 ET hold-out: LS-10 −22.8 bp/day net, t −3.9) and has run in SHADOW since 2026-11-02. Over 23 live sessions (to 2026-12-03) LS-10 made −4.9 bp/day net (t −0.3; 35% winning days; −113 bp cumulative). The review planned at 120 sessions (~May 2027) could not reverse that: with a daily spread of ~75 bp it takes ~220 sessions to show even +10 bp/day at t 2. The one FIT part, the range model for stops and size (R² 0.576 vs 0.555 for ATR + opening-range width), feeds nothing; the #intraday page had 0 visits in 30 days; each run holds TradingView sockets for ~3.3 h across 2,363 symbols (IP ban 2026-12-03) and waits up to 2 h behind the close refresh. Since the job went weekly its feed has sat on the stranded list at 2026-12-03.",
+   "options": [
+    "Retire now: boot out the launchd job, take #intraday off the site, mark the card retired, keep the 23-session ledger and the validation as the record",
+    "Keep the weekly shadow running to the 120-session review (~May 2027)",
+    "Keep as is"
+   ],
+   "recommendation": "Retire now — the verdict is already NOT FIT, the live record has not turned it, and the 120-session review lacks the power to reverse it.",
+   "recommended_option": 1,
+   "status": "decided",
+   "opened": "2026-12-11",
+   "decided": "2026-12-11",
+   "decision": "Approved: Retire now: boot out the launchd job, take #intraday off the site, mark the card retired, keep the 23-session ledger and the validation as the record",
+   "source": "owner request in chat, 2026-12-11",
+   "history": [
+    {
+     "at": "2026-12-11T07:43:21+08:00",
+     "event": "opened",
+     "via": "chat",
+     "source": "owner request in chat, 2026-12-11"
+    },
+    {
+     "at": "2026-12-11T07:43:30+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner in chat, 2026-12-11: \"Please check why this model has been stranded for quite some time. Check if it's still useful or not. If it's not, then this model can be retired.\" Assessed not useful (see the question); retired the same day."
+    },
+    {
+     "at": "2026-12-11T07:43:30+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "chat"
+    },
+    {
+     "at": "2026-12-11T07:46:37+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "chat"
+    }
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner in chat, 2026-12-11: \"Please check why this model has been stranded for quite some time. Check if it's still useful or not. If it's not, then this model can be retired.\" Assessed not useful (see the question); retired the same day.",
+   "action": {
+    "state": "done",
+    "summary": "M-030 retired: launchd job booted out, plist kept in LaunchAgents/retired/, card retired (D-017), #intraday page + nav entry off the Cockpit (files kept), feed left out of freshness aging, 23 shadow sessions kept as the record",
+    "updated": "2026-12-11",
+    "evidence": "launchctl bootout gui/501/com.digant.m030.shadow rc 0; ~/Library/LaunchAgents/retired/com.digant.m030.shadow.plist; intraday-trade-ranker/MODEL_CARD.json status retired + retired{} block (validate_card 0 errors); web/index.html intraday.css + intraday.js tags removed; pipeline/run_status.py NO_CADENCE += intraday_model (73 feeds aged, was 74); cockpit/catchup.py intraday_model hooks cleared; build_mrm_today.py M-030 line 'Retired; last shadow list'; record: 23 shadow sessions 2026-11-02 to 2026-12-03, LS-10 -4.9 bp/day net (t -0.31)"
+   }
   }
  ]
 }
