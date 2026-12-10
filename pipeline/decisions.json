@@ -594,6 +594,48 @@
      "source": "follow-up of D-004"
     }
    ]
+  },
+  {
+   "id": "D-015",
+   "model_id": "M-005",
+   "title": "Retire M-005 structure selector and M-008 Strategy Board - superseded by M-031",
+   "question": "Neither model was ever scored against forward P&L. M-031 (2026-12-10) measured on 2016-2026 that structure choice by rules or ML does not beat a fixed defined-risk iron condor gated by the vol signal, and that direction has no edge. Retire both as models (status, no edge claims) while their feeds keep serving the Options Desk as descriptive display until the faces are cut over.",
+   "options": [
+    "Retire both now (cards + status), feeds stay descriptive, UI cut-over as a follow-up",
+    "Keep as research-only with a 'not validated' banner",
+    "Keep running unchanged"
+   ],
+   "recommendation": "Retire both now; M-031 is the successor and carries the measured record.",
+   "recommended_option": 1,
+   "status": "decided",
+   "opened": "2026-12-10",
+   "decided": "2026-12-10",
+   "decision": "Approved: Retire both now (cards + status), feeds stay descriptive, UI cut-over as a follow-up",
+   "source": "M-031 build 2026-12-10",
+   "history": [
+    {
+     "at": "2026-12-10T21:20:37+08:00",
+     "event": "opened",
+     "via": "lane",
+     "source": "M-031 build 2026-12-10"
+    },
+    {
+     "at": "2026-12-10T21:23:43+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "lane",
+     "note": "Owner 2026-12-10: 'If you deem it reasonable, then you can retire some of the options related existing model as well.' Applied by the M-031 build lane."
+    }
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "lane",
+   "note": "Owner 2026-12-10: 'If you deem it reasonable, then you can retire some of the options related existing model as well.' Applied by the M-031 build lane.",
+   "action": {
+    "state": "todo",
+    "summary": "Retire both now (cards + status), feeds stay descriptive, UI cut-over as a follow-up",
+    "updated": "2026-12-10"
+   }
   }
  ]
 }
