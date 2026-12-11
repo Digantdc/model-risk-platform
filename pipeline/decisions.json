@@ -746,10 +746,10 @@
    ],
    "recommendation": "Ship it exactly as tested: re-fit every 63 sessions (not nightly, as v1.1 did) on the trailing 3 years with the 21-session purge, coefficients fixed and versioned between re-fits, and keep the champion monitor running against the frozen set and EWMA. It beat the frozen set in every block with better ranking and half the bias. Separately, the hurdle > 8 heat cell no longer holds its test-half edge on data through November under either hurdle, so a re-run of the registered grid (condition C5) is due whichever option is chosen.",
    "recommended_option": 1,
-   "status": "open",
+   "status": "decided",
    "opened": "2026-12-11",
-   "decided": null,
-   "decision": null,
+   "decided": "2026-12-11",
+   "decision": "Approved: Ship the refit procedure as M-006 v1.3",
    "source": "follow-up of D-014",
    "history": [
     {
@@ -757,8 +757,37 @@
      "event": "opened",
      "via": "cli",
      "source": "follow-up of D-014"
+    },
+    {
+     "at": "2026-12-11T07:41:02+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner 2026-12-11 in chat: You can ship the version 1.3"
+    },
+    {
+     "at": "2026-12-11T07:41:39+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-12-11T08:35:12+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
     }
-   ]
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner 2026-12-11 in chat: You can ship the version 1.3",
+   "action": {
+    "state": "done",
+    "summary": "M-006 v1.3 shipped: block-10 YZ set (const 7.772 / rv1 0.128 / rv5 0.124 / rv22 0.538, n_train 497,877) equals the E1 fit to 1.7e-11; rv_fcst mean +2.65 vol pts, 104 headline Read flips (Vol rich 68->42, Vol cheap 78->108); monitor QLIKE 0.341 vs frozen 0.394, bias -2.37 vs -3.77; C5 re-run: hurdle>8 edge->weak (test +0.94 [-0.52, 2.60]), now unshaded, other 5 cells unchanged; card 0/0, 31 tests p",
+    "updated": "2026-12-11",
+    "evidence": "models/M-006/CHG_2026-12-11_D-016.md, models/M-006/experiments/V13_EQUIVALENCE_20261211.json, models/M-006/experiments/V13_SWITCH_IMPACT_20261211.json, valuation-models/option_lenses_validation.json, models/M-006/har_coef_sets.json"
+   }
   },
   {
    "id": "D-017",
