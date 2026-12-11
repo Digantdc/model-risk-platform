@@ -814,6 +814,60 @@
     "updated": "2026-12-11",
     "evidence": "launchctl bootout gui/501/com.digant.m030.shadow rc 0; ~/Library/LaunchAgents/retired/com.digant.m030.shadow.plist; intraday-trade-ranker/MODEL_CARD.json status retired + retired{} block (validate_card 0 errors); web/index.html intraday.css + intraday.js tags removed; pipeline/run_status.py NO_CADENCE += intraday_model (73 feeds aged, was 74); cockpit/catchup.py intraday_model hooks cleared; build_mrm_today.py M-030 line 'Retired; last shadow list'; record: 23 shadow sessions 2026-11-02 to 2026-12-03, LS-10 -4.9 bp/day net (t -0.31)"
    }
+  },
+  {
+   "id": "D-018",
+   "model_id": "M-023",
+   "title": "Record the M-023 Next-Day Upside Ranker retirement: jobs stopped 2026-12-05, card still says shadow only",
+   "question": "M-023 has been NOT FIT since its validation on 2026-10-06 (both uses fail the 2026 acceptance window; the 15:35 ET decision time cuts the backtest edge ~43%). On 2026-12-05 the owner said \"retire M-023\" and both launchd jobs (shadow scoring Tue–Sat 03:35/04:35 SGT, settlement 07:45 SGT; 15 firings a week) were booted out, but no decision was logged and the card still read \"validated — NOT FIT (shadow only)\", so the Model Hub showed it as a live research model. Live record, 35 nights 2026-10-06 → 2026-12-02: the X6 top-10 basket made −32.4 bp/night overnight gross (t −0.63), −52.4 bp net of 20 bp costs, 40% up nights, −1,835 bp cumulative net, against a 2017–2025 backtest of +47 gross / +27 net. No site page reads its output.",
+   "options": [
+    "Record the retirement: mark the card retired as of 2026-12-05, keep the 35-night ledger and the validation as the record",
+    "Leave the card as shadow only"
+   ],
+   "recommendation": "Record it — the jobs have been off since 2026-12-05, so a card that still says shadow only misreports the model on the Hub.",
+   "recommended_option": 1,
+   "status": "decided",
+   "opened": "2026-12-11",
+   "decided": "2026-12-11",
+   "decision": "Approved: Record the retirement: mark the card retired as of 2026-12-05, keep the 35-night ledger and the validation as the record",
+   "source": "owner in chat: 2026-12-05 \"retire M-023\"; 2026-12-11 \"Yes, mark M-023\"",
+   "history": [
+    {
+     "at": "2026-12-11T08:05:50+08:00",
+     "event": "opened",
+     "via": "chat",
+     "source": "owner in chat: 2026-12-05 \"retire M-023\"; 2026-12-11 \"Yes, mark M-023\""
+    },
+    {
+     "at": "2026-12-11T08:05:54+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "Owner in chat: 2026-12-05 \"retire M-023\" (both launchd jobs booted out that day); 2026-12-11 \"Yes, mark M-023\" (card and log brought in line). Retirement date 2026-12-05."
+    },
+    {
+     "at": "2026-12-11T08:05:54+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "chat"
+    },
+    {
+     "at": "2026-12-11T08:06:48+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "chat"
+    }
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "Owner in chat: 2026-12-05 \"retire M-023\" (both launchd jobs booted out that day); 2026-12-11 \"Yes, mark M-023\" (card and log brought in line). Retirement date 2026-12-05.",
+   "action": {
+    "state": "done",
+    "summary": "M-023 retirement recorded: jobs off since 2026-12-05 (plists in LaunchAgents/retired/), card retired as of 2026-12-05 (D-018), hub Today line labels any retired card, 35 shadow nights kept as the record",
+    "updated": "2026-12-11",
+    "evidence": "launchctl: com.digant.m023.shadow + com.digant.m023.settle not loaded (booted out 2026-12-05); next-day-upside-ranker/MODEL_CARD.json status retired + retired{} block (validate_card 0 errors); sp500-dashboard pipeline/build_mrm_today.py: stage == retired -> 'Retired; last list'; monitor_psi.py skips retired cards; record: 35 shadow nights 2026-10-06 to 2026-12-02, X6 top-10 -32.4 bp/night gross (t -0.63), -52.4 net of 20 bp"
+   }
   }
  ]
 }
