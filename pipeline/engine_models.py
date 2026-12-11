@@ -1485,7 +1485,16 @@ def build_outputs(root, cfg):
     # core basket = the validated basket size (precision@K was measured at K=20): first K screened by score
     K = int(cfg.get("basket_k", 20))
     recs["basket"] = False
-    recs.iloc[:K, recs.columns.get_loc("basket")] = True
+    # a card that declares `pick_column` decides its own basket: the first K rows it flags (an overlay or a
+    # kill rule may flag none, and then there is no basket to track as picks — M-001 v6, 2026-12-11).
+    # Without the declaration the basket is the first K screened by score, as before.
+    pcol = cfg.get("pick_column")
+    if pcol and pcol in recs.columns:
+        flagged = recs[pcol].map(lambda v: str(v).strip().lower() in ("true", "1", "yes", "y", "t")).to_numpy()
+        hit = np.flatnonzero(flagged)[:K]
+        if len(hit): recs.iloc[hit, recs.columns.get_loc("basket")] = True
+    else:
+        recs.iloc[:K, recs.columns.get_loc("basket")] = True
     # snapshot date: card-declared stamp files, first one that carries the key
     stamp = None
     st = cfg.get("stamp") or {}
