@@ -723,6 +723,12 @@
      "option": 1,
      "via": "lane",
      "note": "Owner 2026-12-10: 'If you deem it reasonable, then you can retire some of the options related existing model as well.' Applied by the M-031 build lane."
+    },
+    {
+     "at": "2026-12-16T14:49:33+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
     }
    ],
    "verdict": "approved",
@@ -730,9 +736,10 @@
    "decided_via": "lane",
    "note": "Owner 2026-12-10: 'If you deem it reasonable, then you can retire some of the options related existing model as well.' Applied by the M-031 build lane.",
    "action": {
-    "state": "todo",
-    "summary": "Retire both now (cards + status), feeds stay descriptive, UI cut-over as a follow-up",
-    "updated": "2026-12-10"
+    "state": "done",
+    "summary": "Both retired on their cards on 2026-12-10 with M-031 as successor; the Options Desk folded the old shortlist behind Retired boards on 2026-12-11",
+    "updated": "2026-12-16",
+    "evidence": "models/M-005 and models/M-008 MODEL_CARD.json status + retirement; state/OPTIONS_DESK_STATE.md section 10"
    }
   },
   {
@@ -897,6 +904,84 @@
     "updated": "2026-12-11",
     "evidence": "launchctl: com.digant.m023.shadow + com.digant.m023.settle not loaded (booted out 2026-12-05); next-day-upside-ranker/MODEL_CARD.json status retired + retired{} block (validate_card 0 errors); sp500-dashboard pipeline/build_mrm_today.py: stage == retired -> 'Retired; last list'; monitor_psi.py skips retired cards; record: 35 shadow nights 2026-10-06 to 2026-12-02, X6 top-10 -32.4 bp/night gross (t -0.63), -52.4 net of 20 bp"
    }
+  },
+  {
+   "id": "D-019",
+   "model_id": "M-003",
+   "title": "Reclassify M-003 valuation lenses from production to context only?",
+   "question": "The Valuation Models face came off every tab on 2026-12-11. The lenses now reach a reader as one descriptive sentence in the company-page Capital note, and no tier gates anything. Re-measured on 2026-12-16: 0 of 16 primary lenses rank forward returns, and on fiscal 2025 the few surviving cells faded (mean rank correlation 0.014 against about 0.13). The card still counts as production, so it keeps raising retrain and monitoring items for a claim it no longer makes.",
+   "options": [
+    "Context only: keep the Capital-note sentence, drop production status and the retrain and monitoring duties",
+    "Retire it and remove the Capital-note sentence",
+    "Keep as production"
+   ],
+   "recommendation": "Context only. The sentence is a fair description, and there is no forecasting claim left to monitor.",
+   "recommended_option": 1,
+   "status": "open",
+   "opened": "2026-12-16",
+   "decided": null,
+   "decision": null,
+   "source": "REVAL-2 lane L5, 2026-12-16",
+   "history": [
+    {
+     "at": "2026-12-16T15:05:05+08:00",
+     "event": "opened",
+     "via": "lane",
+     "source": "REVAL-2 lane L5, 2026-12-16"
+    }
+   ]
+  },
+  {
+   "id": "D-020",
+   "model_id": "M-004",
+   "title": "Grade the sell-premium tag: keep 8 volatility points and add a Strong grade at 12?",
+   "question": "The 10-year audit confirms the tag: names whose implied volatility sits more than 8 points above recent realised volatility paid sellers 4.8 volatility points more than always selling, 2022-26. The rule fixed before the test points to 12 points instead, which paid 3.5 points more again, on about half as many names and with deeper worst cases (worst 5%: -26.9 against -22.5).",
+   "options": [
+    "Two grades: keep 8 as the tag and mark 12 and above as Strong",
+    "Move the tag to 12",
+    "Keep 8 only"
+   ],
+   "recommendation": "Two grades. The stronger evidence is shown without hiding the names that also passed.",
+   "recommended_option": 1,
+   "status": "open",
+   "opened": "2026-12-16",
+   "decided": null,
+   "decision": null,
+   "source": "REVAL-2 lane L3, 2026-12-16",
+   "history": [
+    {
+     "at": "2026-12-16T15:12:07+08:00",
+     "event": "opened",
+     "via": "lane",
+     "source": "REVAL-2 lane L3, 2026-12-16"
+    }
+   ]
+  },
+  {
+   "id": "D-021",
+   "model_id": "M-010",
+   "title": "Keep dealer gamma on the Options page as context until 15 February 2027?",
+   "question": "M-010 has been in production without validation since 2026-08-15. Its first forward test points the right way (short-gamma names had 4.8% wider next-day ranges) but has too few days to settle it: 39 usable chain days against about 58 needed. Policy needs a time-boxed exception or removal.",
+   "options": [
+    "Context only, with an exception that ends 2027-02-15; remove it if the re-test fails",
+    "Remove it now",
+    "Keep as is"
+   ],
+   "recommendation": "Context only with the dated exception. The re-test is already written and needs only more days.",
+   "recommended_option": 1,
+   "status": "open",
+   "opened": "2026-12-16",
+   "decided": null,
+   "decision": null,
+   "source": "REVAL-2 lane L3, 2026-12-16",
+   "history": [
+    {
+     "at": "2026-12-16T15:12:07+08:00",
+     "event": "opened",
+     "via": "lane",
+     "source": "REVAL-2 lane L3, 2026-12-16"
+    }
+   ]
   }
  ]
 }
