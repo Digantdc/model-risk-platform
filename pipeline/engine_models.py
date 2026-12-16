@@ -726,7 +726,7 @@ def eval_triggers(m, panel, panel_status=None, psi=None, outcome=None):
                     src = cad.get("last_retrain_source")
                     if src and src != "card": r["note"] += f" · clock from {src}"
                     dm, tm = declared_retrain_months(m.get("frequency")), cad.get("retrain_months")
-                    if dm and tm and dm > tm:
+                    if dm and tm and dm > tm and src in (None, "card"):   # a refit record already runs the clock
                         r["note"] += (f" · the card declares a '{(m.get('frequency') or {}).get('retrain')}' retrain "
                                       f"({dm} months) against the tier's {tm}-month clock: a policy gap, not a field error")
         rows.append(r)
