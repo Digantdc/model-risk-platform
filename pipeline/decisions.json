@@ -1039,7 +1039,7 @@
    "id": "D-024",
    "model_id": "M-022",
    "title": "Keep the swing ranker's US list after a flat 15 months?",
-   "question": "On 2016 to 2025 the top 10 beat the average stock by 1.25% per 21-session entry (range 0.46 to 2.15). On the 15 months it never saw, the result is -0.27% (range -1.97 to +1.45), and there is no proven gain over a plain 12-month momentum list. The live picks have lost 3.28% on average after costs.",
+   "question": "The top 10's past gain was quoted as 1.25% per 21-session entry. Part of that came from earnings inputs that were blank for every company that later died. Without them it is 0.78% (range -0.06 to +1.73), and about zero in 2021 to 2025. On the 15 months it never saw, the result is -0.27% (range -1.97 to +1.45), and there is no proven gain over a plain 12-month momentum list. The live picks have lost 3.28% on average after costs.",
    "options": [
     "Keep it in research, beside the momentum list, and decide again in March 2027",
     "Take the US list off the site",
@@ -1058,6 +1058,12 @@
      "event": "opened",
      "via": "cli",
      "source": "REVAL-2, 2026-12-16"
+    },
+    {
+     "at": "2026-12-17T06:04:16+08:00",
+     "event": "evidence updated",
+     "via": "lane",
+     "note": "C6e failed its registered rule (swing-excess-ranker/results/c6e_cikfix.json); question restated, options and recommendation unchanged"
     }
    ]
   }
