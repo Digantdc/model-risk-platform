@@ -141,6 +141,10 @@ TEST_BREACH = "--test-breach" in ARGS or os.environ.get("MRM_TEST_BREACH") == "1
 OUT_PATH = _arg("--out") or _arg("--test-breach")
 SCRATCH = bool(OUT_PATH)            # a run with an explicit --out never rewrites persisted state
 OVERLAY_PATH = _arg("--overlay")    # scratch-only card overlay (see card_overlay)
+# REVAL-2 L6 (2026-12-16): two monitor files the cockpit already writes, read for every entry whose card carries no
+# PSI panel / no outcome panel of its own. --monitor / --outcomes point a scratch run at other copies.
+MONITOR_PATH = _arg("--monitor") or os.environ.get("MRM_MODEL_MONITOR") or os.path.join(WEB, "model_monitor.json")
+OUTCOMES_PATH = _arg("--outcomes") or os.environ.get("MRM_MODEL_OUTCOMES") or os.path.join(DATA, "model_outcomes.json")
 TODAY = pd.Timestamp(date.today())
 
 # policy as data (item 24): the tier matrix, cadence table, definitions and triggers live in
@@ -500,11 +504,148 @@ def _longest_run(panel, level, scope="cross_sectional"):
                 run, start = 0, None
     return best
 
-def eval_triggers(m, panel, panel_status=None):
+"""REVAL-2 L6 (2026-12-16) — monitoring that reads what is already measured.
+  * PSI: pipeline/monitor_psi.py (cockpit) writes web/data/model_monitor.json with a `panel` per model in exactly the
+    monitoring_v2 shape (months, features[].psi, score_psi). A card without its own PSI panel now reads that one, so
+    the Hub shows the measured drift (and its breaches) instead of "no monitoring panel declared". A card panel that
+    carries PSI cells (M-001) still wins.
+  * Outcome: a card may declare `monitoring_outcome` (validate_card checks the shape): the claim, the metric matched to
+    it, a floor fixed beforehand with floor_kind validated | benchmark | card_rule and its source, and where the reading
+    comes from — "forward_h" (the engine's own horizon read of the persisted vintages, optionally pooled by calendar
+    month), "file" (data/model_outcomes.json, written by the cockpit's pipeline/monitor_outcomes.py) or "none"
+    (not measurable until a stated date, with the reason). A card panel's own outcome block still wins.
+  * Cadence: a card may declare cadence.retrain_evidence {file, format jsonl|json, date_key, require}: the dated record
+    a refit-every-run model writes. The retrain clock then runs from the later of cadence.last_retrain and that date."""
+_mon_cache = {}
+
+def _load_cached(key, path):
+    if key not in _mon_cache:
+        try:
+            with open(path) as f: _mon_cache[key] = json.load(f)
+        except Exception:
+            _mon_cache[key] = None
+    return _mon_cache[key]
+
+def monitor_panel(mid):
+    """(panel, source label) from model_monitor.json for `mid`, or (None, None)."""
+    d = _load_cached("monitor", MONITOR_PATH)
+    e = ((d or {}).get("models") or {}).get(mid)
+    pn = (e or {}).get("panel")
+    if not isinstance(pn, dict) or not _psi_cells(pn, None): return None, None
+    return pn, f"model_monitor.json (monitor_psi.py, as_of {(d or {}).get('as_of')})"
+
+def _pool_month(rows):
+    """Daily vintages → calendar-month cohorts (n-weighted). A month is matured once every vintage in it is."""
+    out = {}
+    for c in rows:
+        k = str(c.get("vintage") or "")[:7]
+        if not k: continue
+        o = out.setdefault(k, {"vintage": k, "matured": True, "matures": None, "hits": 0.0, "n": 0, "n_vintages": 0})
+        o["n_vintages"] += 1
+        if c.get("matures"): o["matures"] = max(o["matures"] or "", str(c["matures"]))
+        if not c.get("matured"): o["matured"] = False; continue
+        if c.get("hit_rate") is not None and c.get("n"):
+            o["hits"] += c["hit_rate"] * c["n"]; o["n"] += c["n"]
+    res = []
+    for k in sorted(out):
+        o = out.pop(k)
+        o["hit_rate"] = round(o["hits"] / o["n"], 4) if (o["matured"] and o["n"]) else None
+        del o["hits"]; res.append(o)
+    return res
+
+def outcome_reading(m, sc, spec):
+    """The outcome_floor reading for a card's `monitoring_outcome` (None when the card declares none)."""
+    if not isinstance(spec, dict) or not spec.get("source"): return None
+    src = spec["source"]; tag = f"{spec.get('floor_kind') or 'floor'}: {spec.get('floor_source') or 'source not stated'}"
+    base = {"state": "not_measurable", "value": None, "threshold": None, "since": None, "note": None,
+            "measurable_from": None, "metric": spec.get("metric"), "floor_kind": spec.get("floor_kind"),
+            "floor_source": spec.get("floor_source"), "source": src}
+    if src == "none":
+        u = spec.get("not_measurable_until")
+        base.update(measurable_from=u, note=f"not measurable until {u}: {spec.get('reason') or 'reason not stated'}")
+        return base
+    if src == "file":
+        d = _load_cached("outcomes", OUTCOMES_PATH)
+        r = ((d or {}).get("models") or {}).get(m["id"])
+        if not isinstance(r, dict):
+            base["note"] = (f"outcome reader declared but no reading in {os.path.basename(OUTCOMES_PATH)} "
+                            f"({'file missing' if d is None else 'model absent'}) — run pipeline/monitor_outcomes.py")
+            return base
+        for k in ("state", "value", "threshold", "since", "note", "measurable_from"):
+            base[k] = r.get(k)
+        base["as_of"] = (d or {}).get("as_of")
+        if base["state"] not in ("ok", "watch", "breach"): base["state"] = "not_measurable"
+        base["note"] = f"{base['note']} · {tag}"
+        return base
+    if src == "forward_h":
+        floor = spec.get("floor")
+        if not sc.get("h"):
+            base["note"] = "monitoring_outcome.source = forward_h but the card declares no horizon_sessions"; return base
+        oc = {"hit_rate_floor": floor}
+        _fill_outcome_h(oc, m, sc)
+        rows = oc.get("matured_cohorts") or []
+        if spec.get("cohort") == "month": rows = _pool_month(rows)
+        need = int(next((t.get("consecutive", 3) for t in TRIGGERS if t["id"] == "outcome_floor"), 3))
+        mat = [c for c in rows if c.get("matured") and c.get("hit_rate") is not None]
+        unit = "monthly cohorts" if spec.get("cohort") == "month" else "cohorts"
+        base["threshold"] = floor
+        if len(mat) < need:
+            nxt = min((c["matures"] for c in rows if not c.get("matured") and c.get("matures")), default=None)
+            base["measurable_from"] = nxt
+            base["note"] = (f"{len(mat)} of {need} matured {unit}" + (f"; first open cohort matures {nxt}" if nxt else
+                            "; no pick vintages persisted yet") + f" · {tag}")
+            return base
+        last = mat[-need:]; below = [c for c in last if c["hit_rate"] < floor]
+        base["value"] = round(float(np.mean([c["hit_rate"] for c in last])), 4); base["since"] = last[0]["vintage"]
+        base["state"] = "breach" if len(below) == need else "watch" if below else "ok"
+        base["note"] = (f"{len(below)} of the last {need} matured {unit} below the {floor:.1%} floor ("
+                        + ", ".join(f"{c['vintage']} {c['hit_rate']:.1%} n={c.get('n')}" for c in last) + f") · {tag}")
+        base["cohorts"] = last
+        return base
+    base["note"] = f"monitoring_outcome.source '{src}' is not one of forward_h | file | none"
+    return base
+
+def retrain_evidence_date(card):
+    """Latest refit date in the card's cadence.retrain_evidence record (DASH-relative path), or None."""
+    ev = (card.get("cadence") or {}).get("retrain_evidence")
+    if not isinstance(ev, dict) or not ev.get("file"): return None
+    path = ev["file"] if os.path.isabs(ev["file"]) else os.path.join(DASH, ev["file"])
+    key, need = ev.get("date_key", "as_of"), ev.get("require")
+    try:
+        if ev.get("format", "jsonl") == "jsonl":
+            dates = []
+            with open(path) as f:
+                for line in f:
+                    line = line.strip()
+                    if not line: continue
+                    try: x = json.loads(line)
+                    except ValueError: continue
+                    if need and walk(x, need) in (None, {}, []): continue
+                    if x.get(key): dates.append(str(x[key])[:10])
+            return max(dates) if dates else None
+        with open(path) as f: x = json.load(f)
+        if need and walk(x, need) in (None, {}, []): return None
+        v = walk(x, key)
+        return str(v)[:10] if v else None
+    except Exception:
+        return None
+
+_RETRAIN_WORDS = (("monthly", 1), ("quarterly", 3), ("semi-annual", 6), ("annual", 12))
+
+def declared_retrain_months(freq):
+    """Months implied by the card's frequency.retrain word (None for n/a, each-run or unknown)."""
+    w = str((freq or {}).get("retrain") or "").lower()
+    for word, n in _RETRAIN_WORDS:
+        if w.startswith(word): return n
+    return None
+
+def eval_triggers(m, panel, panel_status=None, psi=None, outcome=None):
     """`panel_status` is the card's panels.monitoring_v2.status, so an undeclared panel and a
-    declared-but-broken one give different reasons rather than the same shrug."""
+    declared-but-broken one give different reasons rather than the same shrug. `psi` = (panel, source) overrides
+    the PSI source (model_monitor.json); `outcome` = an outcome_reading() dict overrides outcome_floor."""
     missing = ("no monitoring panel declared on the card (panels.monitoring_v2)" if not panel_status
                else f"monitoring panel declared but not loaded (status: {panel_status}) — see card_issues")
+    psi_panel, psi_src = psi if psi and psi[0] else (panel, None)
     rows = []
     for t in TRIGGERS:
         r = {"id": t["id"], "name": t.get("name"), "metric": t.get("metric"),
@@ -513,6 +654,9 @@ def eval_triggers(m, panel, panel_status=None):
              "value": None, "state": "not_measurable", "since": None, "note": None}
         tid = t["id"]
         if tid in ("psi_breach", "psi_sustained"):
+            panel_ = panel
+            panel = psi_panel
+            if psi_src: r["source"] = psi_src
             if not panel:
                 r["note"] = missing
             elif tid == "psi_breach":
@@ -532,6 +676,12 @@ def eval_triggers(m, panel, panel_status=None):
                               else "watch" if run >= t.get("watch_at", 2) else "ok")
                 r["note"] = (f"longest run: {name}, {run} consecutive month(s) above PSI {t.get('level', BANDS['watch'])}"
                              if name else f"no month above PSI {t.get('level', BANDS['watch'])}")
+            if psi_src and r["note"]: r["note"] += f" · source {psi_src}"
+            panel = panel_
+        elif tid == "outcome_floor" and outcome is not None:
+            for k in ("state", "value", "threshold", "since", "note", "measurable_from", "metric",
+                      "floor_kind", "floor_source", "source"):
+                if outcome.get(k) is not None or k in ("value", "since"): r[k] = outcome.get(k)
         elif tid == "outcome_floor":
             oc = (panel or {}).get("outcome") or {}
             floor = oc.get("hit_rate_floor"); r["threshold"] = floor
@@ -572,6 +722,13 @@ def eval_triggers(m, panel, panel_status=None):
                 r["value"], r["since"] = days, due
                 r["state"] = "breach" if days > 0 else "watch" if days > -30 else "ok"
                 r["note"] = f"{days}d overdue" if days > 0 else f"due in {-days}d ({due})"
+                if tid == "retrain_overdue":
+                    src = cad.get("last_retrain_source")
+                    if src and src != "card": r["note"] += f" · clock from {src}"
+                    dm, tm = declared_retrain_months(m.get("frequency")), cad.get("retrain_months")
+                    if dm and tm and dm > tm:
+                        r["note"] += (f" · the card declares a '{(m.get('frequency') or {}).get('retrain')}' retrain "
+                                      f"({dm} months) against the tier's {tm}-month clock: a policy gap, not a field error")
         rows.append(r)
     return rows
 
@@ -1677,6 +1834,10 @@ def build_model(entry):
     key = f"{md['rating']}|{(card.get('complexity') or {}).get('rating')}"
     tier = POLICY["tier_matrix"].get(key, 3); cad = POLICY["cadence"][str(tier)]
     lr = card.get("cadence", {}).get("last_retrain"); lv_card = card.get("cadence", {}).get("last_validation")
+    lr_card, lr_src = lr, "card"
+    ev_date = retrain_evidence_date(card)           # REVAL-2 L6: refit-every-run models carry their own dated record
+    if ev_date and (not lr or ev_date > str(lr)[:10]):
+        lr, lr_src = ev_date, f"refit record {(card['cadence']['retrain_evidence'] or {}).get('file')}"
     # Phase B E4: on some cards the validation report is newer than cadence.last_validation (a
     # re-validation that never reached the cadence block). The clock runs from the later date, and
     # the card's own date is kept beside it so readers can still show both.
@@ -1686,6 +1847,7 @@ def build_model(entry):
     m["tier"] = tier
     m["cadence"] = {"retrain_months": cad["retrain_months"], "revalidate_months": cad["revalidate_months"],
                     "monitor": cad["monitor"], "last_retrain": lr, "next_retrain": nr,
+                    "last_retrain_card": lr_card, "last_retrain_source": lr_src,
                     "last_validation": lv, "last_validation_source": lv_src, "last_validation_card": lv_card,
                     "next_validation": nv,
                     "overdue_retrain": bool(nr and pd.Timestamp(nr) < TODAY),
@@ -1889,7 +2051,13 @@ def build_model(entry):
     panel = m.get("monitoring_v2") if m.get("panels", {}).get("monitoring_v2", {}).get("status") == "ok" else None
     fill_outcome(panel, m, sc)
     if TEST_BREACH: inject_breach(panel, m)
-    trig = eval_triggers(m, panel, (m.get("panels") or {}).get("monitoring_v2", {}).get("status"))
+    # REVAL-2 L6: measured drift and claim-matched outcomes for cards without their own panel blocks
+    psi = monitor_panel(m["id"]) if not (panel and _psi_cells(panel, None)) else (None, None)
+    spec = card.get("monitoring_outcome")
+    m["monitoring_outcome"] = spec if isinstance(spec, dict) else None
+    has_oc = isinstance((panel or {}).get("outcome"), dict)
+    outcome = None if has_oc else outcome_reading(m, sc, spec)
+    trig = eval_triggers(m, panel, (m.get("panels") or {}).get("monitoring_v2", {}).get("status"), psi, outcome)
     if m["policy_scope"] == "tool":
         for t in trig:                            # graceful: policy triggers are for models (and DQM tools)
             if t["state"] == "not_measurable":
