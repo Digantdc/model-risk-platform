@@ -726,7 +726,7 @@ def eval_triggers(m, panel, panel_status=None, psi=None, outcome=None):
                     src = cad.get("last_retrain_source")
                     if src and src != "card": r["note"] += f" · clock from {src}"
                     dm, tm = declared_retrain_months(m.get("frequency")), cad.get("retrain_months")
-                    if dm and tm and dm > tm and src in (None, "card"):   # a refit record already runs the clock
+                    if dm and tm and dm > tm and not cad.get("retrain_evidence"):   # refit-every-run: the record is the retrain
                         r["note"] += (f" · the card declares a '{(m.get('frequency') or {}).get('retrain')}' retrain "
                                       f"({dm} months) against the tier's {tm}-month clock: a policy gap, not a field error")
         rows.append(r)
@@ -1848,6 +1848,7 @@ def build_model(entry):
     m["cadence"] = {"retrain_months": cad["retrain_months"], "revalidate_months": cad["revalidate_months"],
                     "monitor": cad["monitor"], "last_retrain": lr, "next_retrain": nr,
                     "last_retrain_card": lr_card, "last_retrain_source": lr_src,
+                    "retrain_evidence": ((card.get("cadence") or {}).get("retrain_evidence") or {}).get("file"),
                     "last_validation": lv, "last_validation_source": lv_src, "last_validation_card": lv_card,
                     "next_validation": nv,
                     "overdue_retrain": bool(nr and pd.Timestamp(nr) < TODAY),
