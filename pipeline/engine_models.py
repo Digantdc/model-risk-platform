@@ -669,6 +669,7 @@ def eval_triggers(m, panel, panel_status=None, psi=None, outcome=None):
                     r["state"] = ("breach" if v > t["threshold"] else
                                   "watch" if v > t.get("watch_at", BANDS["watch"]) else "ok")
                     r["note"] = f"worst of {len(cells)} feature-months: {name} @ {mon} (PSI {v:.3f})"
+                    if panel.get("action"): r["action"] = panel["action"]      # the monitor knows how the model is built (a rule has nothing to retrain)
             else:
                 run, name, since = _longest_run(panel, t.get("level", BANDS["watch"]), t.get("scope"))
                 r["value"], r["since"] = run, since
