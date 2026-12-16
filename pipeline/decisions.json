@@ -982,6 +982,84 @@
      "source": "REVAL-2 lane L3, 2026-12-16"
     }
    ]
+  },
+  {
+   "id": "D-022",
+   "model_id": "M-011",
+   "title": "Relabel Daily Picks as a watchlist, not a pick list?",
+   "question": "5,421 replayed US picks since 2018 beat the average eligible stock by 0.29 points over 10 sessions after costs, with a range of -0.64 to +1.32, so no edge is proven. Inside its dip track the ranking points the wrong way (-0.025, range -0.042 to -0.008). Six changes fixed in advance were tested and none passed.",
+   "options": [
+    "Show it as a watchlist (context only), keep tracking it",
+    "Keep it as it is",
+    "Retire it"
+   ],
+   "recommendation": "Watchlist. The list still finds volatile stocks in uptrends, but the word 'picks' promises an edge the test did not find.",
+   "recommended_option": 1,
+   "status": "open",
+   "opened": "2026-12-16",
+   "decided": null,
+   "decision": null,
+   "source": "REVAL-2, 2026-12-16",
+   "history": [
+    {
+     "at": "2026-12-16T20:47:43+08:00",
+     "event": "opened",
+     "via": "cli",
+     "source": "REVAL-2, 2026-12-16"
+    }
+   ]
+  },
+  {
+   "id": "D-023",
+   "model_id": "M-024",
+   "title": "Which Moonshot score should order the Bottleneck list?",
+   "question": "The Bottleneck list is still ordered by the older Moonshot score, which was replaced on 11 December. The new score gives nearly the opposite order: utilities first instead of bitcoin miners. Over 116 months (2016 to 2025) the new order ranked this group better on average (0.108 against 0.029), but the difference is not reliable (range -0.079 to +0.297), and the old order won in 2019, 2020, 2024 and 2025.",
+   "options": [
+    "Order by company size and show both ranks as context",
+    "Follow the live Moonshot score",
+    "Keep the older score"
+   ],
+   "recommendation": "Order by size. Neither score is proven inside this group, so neither should decide what is read first.",
+   "recommended_option": 1,
+   "status": "open",
+   "opened": "2026-12-16",
+   "decided": null,
+   "decision": null,
+   "source": "REVAL-2, 2026-12-16",
+   "history": [
+    {
+     "at": "2026-12-16T20:47:43+08:00",
+     "event": "opened",
+     "via": "cli",
+     "source": "REVAL-2, 2026-12-16"
+    }
+   ]
+  },
+  {
+   "id": "D-024",
+   "model_id": "M-022",
+   "title": "Keep the swing ranker's US list after a flat 15 months?",
+   "question": "On 2016 to 2025 the top 10 beat the average stock by 1.25% per 21-session entry (range 0.46 to 2.15). On the 15 months it never saw, the result is -0.27% (range -1.97 to +1.45), and there is no proven gain over a plain 12-month momentum list. The live picks have lost 3.28% on average after costs.",
+   "options": [
+    "Keep it in research, beside the momentum list, and decide again in March 2027",
+    "Take the US list off the site",
+    "Keep it as it is"
+   ],
+   "recommendation": "Keep it in research until the next quarterly re-check on 16 March 2027, which doubles the settled live sample. Do not trade it alone.",
+   "recommended_option": 1,
+   "status": "open",
+   "opened": "2026-12-16",
+   "decided": null,
+   "decision": null,
+   "source": "REVAL-2, 2026-12-16",
+   "history": [
+    {
+     "at": "2026-12-16T20:47:43+08:00",
+     "event": "opened",
+     "via": "cli",
+     "source": "REVAL-2, 2026-12-16"
+    }
+   ]
   }
  ]
 }
