@@ -432,6 +432,75 @@ def _check_metric_standard(out, card, policy):
                 _iss(out, W, f"{p}/{k2}", "must be a string")
 
 
+MATERIALITY_RULINGS = ("material", "not material")
+OUTCOME_SOURCES = ("forward_h", "file", "none")
+FLOOR_KINDS = ("validated", "benchmark", "card_rule")
+
+
+def _check_version_materiality(out, i, ver):
+    """REVAL-2 L6 (2026-12-16): versions[].materiality = {ruling, reason, by, date}. The Hub's "Changed since
+    validation" rule reads it: "not material" closes the row; "material" keeps it open until a validation dated on or
+    after the version. A half-filled ruling is an error, because the Hub would otherwise read it as no ruling."""
+    mt = ver.get("materiality")
+    if mt is None:
+        return
+    p = f"/versions/{i}/materiality"
+    if not isinstance(mt, dict):
+        return _iss(out, "error", p, "materiality must be an object {ruling, reason, by, date}")
+    if mt.get("ruling") not in MATERIALITY_RULINGS:
+        _iss(out, "error", p + "/ruling", f"ruling {mt.get('ruling')!r} is not one of {list(MATERIALITY_RULINGS)}")
+    for k in ("reason", "by"):
+        if not str(mt.get(k) or "").strip():
+            _iss(out, "error", f"{p}/{k}", "required for a materiality ruling")
+    if not mt.get("date"):
+        _iss(out, "error", p + "/date", "required for a materiality ruling")
+    else:
+        _check_date(out, p + "/date", mt["date"])
+        if ver.get("date") and str(mt["date"])[:10] < str(ver["date"])[:10]:
+            _iss(out, "error", p + "/date", "ruling is dated before the version it rules on")
+
+
+def _check_monitoring_outcome(out, card):
+    """REVAL-2 L6: monitoring_outcome = the claim-matched outcome check the engine evaluates as outcome_floor."""
+    mo = card.get("monitoring_outcome")
+    if mo is None:
+        return
+    if not isinstance(mo, dict):
+        return _iss(out, "error", "/monitoring_outcome", "must be an object")
+    src = mo.get("source")
+    if src not in OUTCOME_SOURCES:
+        _iss(out, "error", "/monitoring_outcome/source", f"{src!r} is not one of {list(OUTCOME_SOURCES)}")
+    for k in ("claim", "metric"):
+        if not str(mo.get(k) or "").strip():
+            _iss(out, "error", f"/monitoring_outcome/{k}", "required: an outcome is scored on what the model claims")
+    if src == "none":
+        if not mo.get("not_measurable_until"):
+            _iss(out, "error", "/monitoring_outcome/not_measurable_until", "source none needs the date it becomes measurable")
+        else:
+            _check_date(out, "/monitoring_outcome/not_measurable_until", mo["not_measurable_until"])
+        if not str(mo.get("reason") or "").strip():
+            _iss(out, "error", "/monitoring_outcome/reason", "source none needs the reason")
+    elif src in ("forward_h", "file"):
+        if mo.get("floor") is None:
+            _iss(out, "error", "/monitoring_outcome/floor", "a monitored outcome needs a floor fixed beforehand")
+        if mo.get("floor_kind") not in FLOOR_KINDS:
+            _iss(out, "error", "/monitoring_outcome/floor_kind", f"{mo.get('floor_kind')!r} is not one of {list(FLOOR_KINDS)}")
+        if not str(mo.get("floor_source") or "").strip():
+            _iss(out, "error", "/monitoring_outcome/floor_source", "write down where the floor comes from")
+        if src == "forward_h" and not card.get("horizon_sessions"):
+            _iss(out, "error", "/monitoring_outcome/source", "forward_h needs the card's horizon_sessions")
+    if mo.get("registered"):
+        _check_date(out, "/monitoring_outcome/registered", mo["registered"])
+
+
+def _check_retrain_evidence(out, card):
+    ev = (card.get("cadence") or {}).get("retrain_evidence")
+    if ev is not None and (not isinstance(ev, dict) or not ev.get("file")):
+        _iss(out, "error", "/cadence/retrain_evidence", "must be an object with at least a file")
+    elif isinstance(ev, dict) and ev.get("format", "jsonl") not in ("jsonl", "json"):
+        _iss(out, "error", "/cadence/retrain_evidence/format", "format must be jsonl or json")
+
+
 def validate_card(card, root, policy=None):
     """Return [{path, severity, msg}]. `root` is the model repo the card's relative paths
     resolve against. Never raises: a card this function cannot read is itself an issue."""
@@ -467,6 +536,7 @@ def validate_card(card, root, policy=None):
         if isinstance(ver, dict):
             if not ver.get("v"): _iss(out, "error", f"/versions/{i}/v", "version entry has no version id")
             if ver.get("date"): _check_date(out, f"/versions/{i}/date", ver["date"])
+            _check_version_materiality(out, i, ver)
 
     for k, rel in (card.get("artifacts") or {}).items():
         _check_path(out, root, f"/artifacts/{k}", rel, kind="artifact")
@@ -523,6 +593,8 @@ def validate_card(card, root, policy=None):
         _iss(out, "warn", "/outputs_note", "no outputs and no outputs_note — the Outputs view will say "
              "'This entry publishes no ranked list.'")
     _check_metric_standard(out, card, policy)          # schema v4: warnings only, and only for fields present
+    _check_monitoring_outcome(out, card)               # REVAL-2 L6
+    _check_retrain_evidence(out, card)                 # REVAL-2 L6
     return out
 
 
