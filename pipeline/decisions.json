@@ -1066,6 +1066,32 @@
      "note": "C6e failed its registered rule (swing-excess-ranker/results/c6e_cikfix.json); question restated, options and recommendation unchanged"
     }
    ]
+  },
+  {
+   "id": "D-025",
+   "model_id": "M-004",
+   "title": "Keep the 12% spread limit on options tags now that spreads are live again?",
+   "question": "Option spreads were missing on most days from 13 October to 15 December, so this limit did nothing. They are back since 16 December. The limit now tags 275 more US stocks as too costly to trade, and the sell-premium list falls from 39 names to 20. On the five quoted days since 2 November, 54% to 75% of stocks were over 12%.",
+   "options": [
+    "Keep 12%",
+    "Raise the limit to 20%",
+    "Show the spread but stop using it in the tag"
+   ],
+   "recommendation": "Keep 12%. The tested gain from selling premium is about 4.8 volatility points. At an implied volatility of 40, a 12% spread costs about 2.4 points each way, so getting in and out uses up the whole gain.",
+   "recommended_option": 1,
+   "status": "open",
+   "opened": "2026-12-17",
+   "decided": null,
+   "decision": null,
+   "source": "REVAL-2, 2026-12-17",
+   "history": [
+    {
+     "at": "2026-12-17T06:06:14+08:00",
+     "event": "opened",
+     "via": "lane",
+     "source": "REVAL-2, 2026-12-17"
+    }
+   ]
   }
  ]
 }
