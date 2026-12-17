@@ -222,6 +222,8 @@ scratch-registry run described below.
 | `outputs.full_columns` | used | falls back to `outputs.columns` |
 | `outputs.stamp` | first file carrying the key wins | `outputs.as_of` is `null` and no snapshot is persisted |
 | `outputs.source` | table built | model renders with no outputs table (not an error) |
+| `outputs.tag` / `outputs.banner` (2026-12-17, D-024) | copied to `outputs.tag` / `outputs.banner`; the tag is a short label shown with the list (Hub model page, Outputs board, the today line), the banner the line printed above the list | no label |
+| `outputs.compare` (2026-12-17, D-024) | `{file, key, label, short, note[, as_of_key]}`: the model-root JSON `file`'s `key` holds a baseline list of symbols for the same universe and date; the engine writes `outputs.compare = {label, short, note, as_of, source, rows:[{rank, symbol, name, sector, in_model}], overlap, n}` (names and sectors from the scored table, never invented) and the Hub draws it beside the basket | no comparison list; a missing file or key also drops it |
 | `materiality`/`complexity` rating unknown | tier from the matrix | tier 3, **and** a `card_issues` error — never a silent default |
 
 ### Triggers (`pipeline/policy.json` → `policy.triggers[]`)

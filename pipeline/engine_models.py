@@ -1598,6 +1598,41 @@ def _read_table(src):
         return pd.DataFrame(rows or []), (d if isinstance(d, dict) else {})
     return pd.read_csv(src), {}
 
+def _outputs_extras(root, cfg, df, recs):
+    """Optional card keys passed through to the outputs block (D-024, 2026-12-17); both additive, both optional:
+      outputs.tag     - a short label the Hub and the today line show with the list (M-022: research list — do not trade alone).
+      outputs.banner  - one line the Hub prints above the list (M-022: why it is research, with the numbers).
+      outputs.compare - {file, key, label, short, note[, as_of_key]}: a plain baseline list for the SAME universe and
+        date that the model keeps itself, in a JSON file under its root (M-022: results/scores_meta.json
+        bench_mom121_picks, the 12-1 momentum top-10 under the same floor, sector and ATR rules). The Hub draws it
+        beside the model's own basket. Names and sectors are looked up in the model's scored table, never invented;
+        a missing file or key drops the block rather than faking a list."""
+    out = {}
+    for k in ("tag", "banner"):          # tag = the short label ("research list — do not trade alone"); banner = the line
+        if isinstance(cfg.get(k), str) and cfg[k].strip():
+            out[k] = cfg[k].strip()
+    sp = cfg.get("compare")
+    if not (isinstance(sp, dict) and sp.get("file") and sp.get("key")):
+        return out
+    d = load_json(os.path.join(root, sp["file"]))
+    syms = d.get(sp["key"]) if isinstance(d, dict) else None
+    if not isinstance(syms, list) or not syms:
+        return out
+    cols = [c for c in ("symbol", "name", "sector") if c in df.columns]
+    look = {str(r["symbol"]): r for r in df[cols].to_dict("records")} if "symbol" in cols else {}
+    mine = {str(s) for s in recs.loc[recs["basket"].astype(bool), "symbol"]} if "basket" in recs.columns else set()
+    rows = []
+    for i, s in enumerate(syms, 1):
+        s = str(s); r = look.get(s, {})
+        nm, sec = r.get("name"), r.get("sector")
+        rows.append({"rank": i, "symbol": s, "name": nm if isinstance(nm, str) and nm else None,
+                     "sector": sec if isinstance(sec, str) and sec else None, "in_model": s in mine})
+    out["compare"] = {"label": sp.get("label") or "Baseline list", "short": sp.get("short") or "Baseline",
+                      "note": sp.get("note"), "as_of": d.get(sp.get("as_of_key") or "as_of"),
+                      "source": f"{sp['file']} · {sp['key']}", "rows": rows,
+                      "overlap": sum(1 for r in rows if r["in_model"]), "n": len(rows)}
+    return out
+
 def build_outputs(root, cfg):
     """Returns (outputs, picks, note). `note` is the reason outputs is None — it becomes the
     entry's `outputs_status: "empty"` explanation (schema v3), never a silent blank."""
@@ -1686,7 +1721,8 @@ def build_outputs(root, cfg):
             "columns": cols_cfg + [{"key": "basket", "label": "Basket"}],
             "recommendations": to_rows(recs, rec_keys), "basket_k": K, "n_basket": int(recs.basket.sum()),
             "full_url": full_url, "full_columns": full_cols,
-            "n_screened": int(df.screen.sum()), **({"as_of_ts": stamp_ts} if stamp_ts else {})}, picks, None
+            "n_screened": int(df.screen.sum()), **({"as_of_ts": stamp_ts} if stamp_ts else {}),
+            **_outputs_extras(root, cfg, df, recs)}, picks, None
 
 # ---------------- schema v3: classification + frequency ----------------
 """Model vs tool. The test (policy.json `classification_test`, MODEL_TIERING_POLICY.md §0) is
