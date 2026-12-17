@@ -645,6 +645,10 @@ def eval_triggers(m, panel, panel_status=None, psi=None, outcome=None):
     the PSI source (model_monitor.json); `outcome` = an outcome_reading() dict overrides outcome_floor."""
     missing = ("no monitoring panel declared on the card (panels.monitoring_v2)" if not panel_status
                else f"monitoring panel declared but not loaded (status: {panel_status}) — see card_issues")
+    # 2026-12-17: a drift monitor that has just frozen its reference has no reading YET; that is scheduled, not unwired
+    _mrec = (((_load_cached("monitor", MONITOR_PATH) or {}).get("models") or {}).get(m.get("id")) or {})
+    if not (psi and psi[0]) and _mrec.get("status") == "baseline":
+        missing = f"drift monitor wired: {_mrec.get('status_reason') or 'baseline frozen; first reading on the next run'}"
     psi_panel, psi_src = psi if psi and psi[0] else (panel, None)
     rows = []
     for t in TRIGGERS:
