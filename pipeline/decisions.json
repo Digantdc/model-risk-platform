@@ -1223,6 +1223,12 @@
      "event": "action",
      "state": "waiting",
      "via": "lane"
+    },
+    {
+     "at": "2026-12-18T09:10:45+08:00",
+     "event": "action",
+     "state": "waiting",
+     "via": "cli"
     }
    ],
    "verdict": "approved",
@@ -1231,9 +1237,9 @@
    "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best",
    "action": {
     "state": "waiting",
-    "summary": "M-022 US list kept in research: labelled 'research list — do not trade alone' (card status, outputs tag and banner, scorer thesis) and shown beside the plain 12-1 momentum list its scorer writes the same night (results/scores_meta.json bench_mom121_picks; same universe, date, floor and one-per-sector rule) on the Hub Outputs tab, with the overlap counted; Outputs board and today line carry the lab",
-    "updated": "2026-12-17",
-    "evidence": "swing-excess-ranker MODEL_CARD.json (status, outputs.tag/banner/compare, outputs_note, used_for, validation.next_review, research_hold; validate_card 0/0) and code/score_m022.py thesis; model-risk-platform engine_models.py _outputs_extras + MODELS_SCHEMA.md; sp500-dashboard pipeline/build_mrm_cards.py (out.tag), pipeline/build_mrm_today.py, web/mrm8_model.js (banner + comparison card), web/mrm8_pages.js (board pill); tests/test_dec2_lists.py. Shows after the main session's engine_models rebuild.",
+    "summary": "M-022 US list kept in research: labelled 'research list — do not trade alone', shown beside the plain 12-1 momentum list on the Hub Outputs tab; re-decided 2027-03-16. Correction 12-18: the quoted live -3.28% was absolute and counted early stop-outs from lists not yet 21 sessions old; on lists that ran 21 sessions it is -2.9% after costs, 0.4-0.9 pt behind SPY.",
+    "updated": "2026-12-18",
+    "evidence": "swing-excess-ranker 4ce017b (card, outputs tag/banner/compare) + 45876fd (monitor counts matured lists only; card wording); sp500-dashboard a81dc32, 57437d0, bb81097 (Hub track: matured read at the horizon, after costs); state/LANE_dec2-m022-track.md",
     "until": "2027-03-16"
    }
   },
