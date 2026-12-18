@@ -917,10 +917,10 @@
    ],
    "recommendation": "Context only. The sentence is a fair description, and there is no forecasting claim left to monitor.",
    "recommended_option": 1,
-   "status": "open",
+   "status": "decided",
    "opened": "2026-12-16",
-   "decided": null,
-   "decision": null,
+   "decided": "2026-12-17",
+   "decision": "Approved: Context only: keep the Capital-note sentence, drop production status and the retrain and monitoring duties",
    "source": "REVAL-2 lane L5, 2026-12-16",
    "history": [
     {
@@ -928,8 +928,37 @@
      "event": "opened",
      "via": "lane",
      "source": "REVAL-2 lane L5, 2026-12-16"
+    },
+    {
+     "at": "2026-12-17T21:52:49+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best"
+    },
+    {
+     "at": "2026-12-17T21:54:55+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-12-17T22:02:35+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
     }
-   ]
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best",
+   "action": {
+    "state": "done",
+    "summary": "M-003 is context only: card status context-only (Capital-note sentence kept), materiality Low (Tier 3), retrain n/a with cadence.last_retrain cleared, monitoring_outcome removed, dropped from the drift monitor ids, condition C5 closed as moot",
+    "updated": "2026-12-17",
+    "evidence": "sp500-dashboard models/M-003/MODEL_CARD.json (status, materiality, frequency, cadence, reclassified block; validate_card 0/0); pipeline/monitor_psi_mon2.py register() ids without M-003 (eval_m003 kept for the record); tests/test_mon2_monitoring.py pins it; tests/test_dec2_lists.py. The monitor and outcome files drop M-003 on the next close run; the Hub reflects it on the next engine_models rebuild."
+   }
   },
   {
    "id": "D-020",
@@ -943,10 +972,10 @@
    ],
    "recommendation": "Two grades. The stronger evidence is shown without hiding the names that also passed.",
    "recommended_option": 1,
-   "status": "open",
+   "status": "decided",
    "opened": "2026-12-16",
-   "decided": null,
-   "decision": null,
+   "decided": "2026-12-17",
+   "decision": "Approved: Two grades: keep 8 as the tag and mark 12 and above as Strong",
    "source": "REVAL-2 lane L3, 2026-12-16",
    "history": [
     {
@@ -954,8 +983,37 @@
      "event": "opened",
      "via": "lane",
      "source": "REVAL-2 lane L3, 2026-12-16"
+    },
+    {
+     "at": "2026-12-17T21:52:49+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best"
+    },
+    {
+     "at": "2026-12-17T21:54:57+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-12-17T22:20:18+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
     }
-   ]
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best",
+   "action": {
+    "state": "done",
+    "summary": "Strong grade live in code: engine_options.tag_grade() writes tag_grade='strong' on sell_premium rows with VRP >= 12 (tag value unchanged) in every US engine; Options Desk + Home + bf_tabs show it; Options grid chip = app.js patch A1/A2 for the main session; M-004 card v2.1. Latest data (2026-12-16): 42 US sell_premium, 19 Strong.",
+    "updated": "2026-12-17",
+    "evidence": "sp500-dashboard de099b3; models/M-004/MODEL_CARD.json v2.1; tests/test_tag_grade_d020.py"
+   }
   },
   {
    "id": "D-021",
@@ -969,10 +1027,10 @@
    ],
    "recommendation": "Context only with the dated exception. The re-test is already written and needs only more days.",
    "recommended_option": 1,
-   "status": "open",
+   "status": "decided",
    "opened": "2026-12-16",
-   "decided": null,
-   "decision": null,
+   "decided": "2026-12-17",
+   "decision": "Approved: Context only, with an exception that ends 2027-02-15; remove it if the re-test fails",
    "source": "REVAL-2 lane L3, 2026-12-16",
    "history": [
     {
@@ -980,8 +1038,32 @@
      "event": "opened",
      "via": "lane",
      "source": "REVAL-2 lane L3, 2026-12-16"
+    },
+    {
+     "at": "2026-12-17T21:52:49+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best"
+    },
+    {
+     "at": "2026-12-17T22:20:18+08:00",
+     "event": "action",
+     "state": "waiting",
+     "via": "lane"
     }
-   ]
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best",
+   "action": {
+    "state": "waiting",
+    "summary": "M-010 is context-only (card status + policy_exception to 2027-02-15); dealer gamma grey with context-only tooltips on the Options Desk now and on the OI tab after app.js patches C1-C5. Re-test: python3 models/M-010/reval2/m010_gamma_forward.py once 58 usable chain days exist (earliest ~2027-01-12, expected ~2027-02-05); remove the surface if it misses the pre-registered bar or has not run by 2027-",
+    "updated": "2026-12-17",
+    "evidence": "sp500-dashboard de099b3; models/M-010/MODEL_CARD.json policy_exception",
+    "until": "2027-02-15"
+   }
   },
   {
    "id": "D-022",
@@ -995,10 +1077,10 @@
    ],
    "recommendation": "Watchlist. The list still finds volatile stocks in uptrends, but the word 'picks' promises an edge the test did not find.",
    "recommended_option": 1,
-   "status": "open",
+   "status": "decided",
    "opened": "2026-12-16",
-   "decided": null,
-   "decision": null,
+   "decided": "2026-12-17",
+   "decision": "Approved: Show it as a watchlist (context only), keep tracking it",
    "source": "REVAL-2, 2026-12-16",
    "history": [
     {
@@ -1006,8 +1088,37 @@
      "event": "opened",
      "via": "cli",
      "source": "REVAL-2, 2026-12-16"
+    },
+    {
+     "at": "2026-12-17T21:52:50+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best"
+    },
+    {
+     "at": "2026-12-17T22:02:41+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-12-17T22:33:02+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
     }
-   ]
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best",
+   "action": {
+    "state": "done",
+    "summary": "M-011 shows as the Daily Watchlist, context only (no proven edge in a 5,421-pick replay), tracking kept: card renamed and reclassified (Tier 3; status context-only; slug, #picks tab id, JSON keys and engine_picks unchanged; D-010 SI-veto shadow untouched); Home, Home v2, infographics, hub groups, SEO title and the card surface link relabelled; app.js and index.html changes handed to the main sessi",
+    "updated": "2026-12-17",
+    "evidence": "sp500-dashboard models/M-011/MODEL_CARD.json (validate_card 0/0); web/home.js, web/home_v2.js, web/ig_macro.js, web/ig_tabs.js, web/mrm7_groups.json; pipeline/build_mrm_cards.py SURFACE_HREF, pipeline/seo_extra.py; state/LANE_dec2-lists_patches.json + state/LANE_dec2-lists_apply.py (dry run: all 21 anchors unique); tests/test_dec2_lists.py. Reader text checked in a browser with the patched files."
+   }
   },
   {
    "id": "D-023",
@@ -1021,10 +1132,10 @@
    ],
    "recommendation": "Order by size. Neither score is proven inside this group, so neither should decide what is read first.",
    "recommended_option": 1,
-   "status": "open",
+   "status": "decided",
    "opened": "2026-12-16",
-   "decided": null,
-   "decision": null,
+   "decided": "2026-12-17",
+   "decision": "Approved: Order by company size and show both ranks as context",
    "source": "REVAL-2, 2026-12-16",
    "history": [
     {
@@ -1032,8 +1143,37 @@
      "event": "opened",
      "via": "cli",
      "source": "REVAL-2, 2026-12-16"
+    },
+    {
+     "at": "2026-12-17T21:52:50+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best"
+    },
+    {
+     "at": "2026-12-17T21:54:51+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-12-17T22:28:45+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
     }
-   ]
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best",
+   "action": {
+    "state": "done",
+    "summary": "M-024 list now ordered by company size (Cockpit market cap, largest first; card v1.1); older and live Moonshot ranks shown as grey context columns (tooltip: neither proven inside this group); monitoring scope = mcap_b, dvol_m, themes_n, rpo_accel with both Moonshot scores as context (status ok, PSI max 0.036). Hub shows the new order after the main rebuild; the 11-30 focus cohort keeps the older o",
+    "updated": "2026-12-17",
+    "evidence": "bottleneck-beneficiary-model 77894e5; sp500-dashboard b3a7795"
+   }
   },
   {
    "id": "D-024",
@@ -1047,10 +1187,10 @@
    ],
    "recommendation": "Keep it in research until the next quarterly re-check on 16 March 2027, which doubles the settled live sample. Do not trade it alone.",
    "recommended_option": 1,
-   "status": "open",
+   "status": "decided",
    "opened": "2026-12-16",
-   "decided": null,
-   "decision": null,
+   "decided": "2026-12-17",
+   "decision": "Approved: Keep it in research, beside the momentum list, and decide again in March 2027",
    "source": "REVAL-2, 2026-12-16",
    "history": [
     {
@@ -1064,8 +1204,38 @@
      "event": "evidence updated",
      "via": "lane",
      "note": "C6e failed its registered rule (swing-excess-ranker/results/c6e_cikfix.json); question restated, options and recommendation unchanged"
+    },
+    {
+     "at": "2026-12-17T21:52:50+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best"
+    },
+    {
+     "at": "2026-12-17T22:13:45+08:00",
+     "event": "action",
+     "state": "doing",
+     "via": "lane"
+    },
+    {
+     "at": "2026-12-17T22:33:02+08:00",
+     "event": "action",
+     "state": "waiting",
+     "via": "lane"
     }
-   ]
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best",
+   "action": {
+    "state": "waiting",
+    "summary": "M-022 US list kept in research: labelled 'research list — do not trade alone' (card status, outputs tag and banner, scorer thesis) and shown beside the plain 12-1 momentum list its scorer writes the same night (results/scores_meta.json bench_mom121_picks; same universe, date, floor and one-per-sector rule) on the Hub Outputs tab, with the overlap counted; Outputs board and today line carry the lab",
+    "updated": "2026-12-17",
+    "evidence": "swing-excess-ranker MODEL_CARD.json (status, outputs.tag/banner/compare, outputs_note, used_for, validation.next_review, research_hold; validate_card 0/0) and code/score_m022.py thesis; model-risk-platform engine_models.py _outputs_extras + MODELS_SCHEMA.md; sp500-dashboard pipeline/build_mrm_cards.py (out.tag), pipeline/build_mrm_today.py, web/mrm8_model.js (banner + comparison card), web/mrm8_pages.js (board pill); tests/test_dec2_lists.py. Shows after the main session's engine_models rebuild.",
+    "until": "2027-03-16"
+   }
   },
   {
    "id": "D-025",
@@ -1079,10 +1249,10 @@
    ],
    "recommendation": "Keep 12%. The tested gain from selling premium is about 4.8 volatility points. At an implied volatility of 40, a 12% spread costs about 2.4 points each way, so getting in and out uses up the whole gain.",
    "recommended_option": 1,
-   "status": "open",
+   "status": "decided",
    "opened": "2026-12-17",
-   "decided": null,
-   "decision": null,
+   "decided": "2026-12-17",
+   "decision": "Approved: Keep 12%",
    "source": "REVAL-2, 2026-12-17",
    "history": [
     {
@@ -1090,8 +1260,31 @@
      "event": "opened",
      "via": "lane",
      "source": "REVAL-2, 2026-12-17"
+    },
+    {
+     "at": "2026-12-17T21:52:50+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best"
+    },
+    {
+     "at": "2026-12-17T22:20:18+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
     }
-   ]
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "owner 2026-12-17 in chat: \"choose the best option and start\" - option 1 re-checked as best",
+   "action": {
+    "state": "done",
+    "summary": "No rule change: 12% spread limit kept. M-004 card note: spreads missing 13 Oct-15 Dec (leg idle), live again from 16 Dec; on 16 Dec quotes +275 US names avoid_illiquid, sell_premium 39 -> 20 (replay here: 18, 10 Strong); at IV 40 a 12% spread = ~2.4 vol pts each way vs a tested ~4.8 gain; Strong names (~+8.3) clear costs.",
+    "updated": "2026-12-17",
+    "evidence": "sp500-dashboard de099b3; models/M-004/MODEL_CARD.json development.limitations (D-025 note)"
+   }
   }
  ]
 }
