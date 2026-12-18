@@ -1304,10 +1304,10 @@
    ],
    "recommendation": "Context only. The 10-year test spans more market regimes and is not limited to today's survivors; the nightly window is short and survivorship-filtered. The percentile stays on screen, so nothing is hidden.",
    "recommended_option": 1,
-   "status": "open",
+   "status": "decided",
    "opened": "2026-12-18",
-   "decided": null,
-   "decision": null,
+   "decided": "2026-12-18",
+   "decision": "Approved: Context only: keep the IV percentile visible, stop using the two cells for tags and action cards, act only on the VRP tag",
    "source": "dec2-options-3 lane + REVAL-2 L3 (M-004 B3/B4, S6-S8), 2026-12-18",
    "history": [
     {
@@ -1315,8 +1315,31 @@
      "event": "opened",
      "via": "cli",
      "source": "dec2-options-3 lane + REVAL-2 L3 (M-004 B3/B4, S6-S8), 2026-12-18"
+    },
+    {
+     "at": "2026-12-18T16:35:15+08:00",
+     "event": "approved",
+     "option": 1,
+     "via": "chat",
+     "note": "owner 2026-12-18 in chat: \"Approve D-026\" (option 1, context only)"
+    },
+    {
+     "at": "2026-12-18T17:09:43+08:00",
+     "event": "action",
+     "state": "done",
+     "via": "lane"
     }
-   ]
+   ],
+   "verdict": "approved",
+   "chosen_option": 1,
+   "decided_via": "chat",
+   "note": "owner 2026-12-18 in chat: \"Approve D-026\" (option 1, context only)",
+   "action": {
+    "state": "done",
+    "summary": "Done 2026-12-18 (lane dec2-d026): IV-percentile cells are context only. Desk edge states and action cards act on the VRP tag alone (guarded 3->0; cheap call spread and IV watch lines gone); desk cheap = VRP<=-2 only (63->60); Vol lens Read from the hurdle, IV cells flagged context with no heat or tier (V heat 2->1, tier stays edge); guides relabelled; M-004 leg moved to context_legs; M-006 amended",
+    "updated": "2026-12-18",
+    "evidence": "sp500-dashboard 8083089"
+   }
   }
  ]
 }
