@@ -1291,6 +1291,32 @@
     "updated": "2026-12-17",
     "evidence": "sp500-dashboard de099b3; models/M-004/MODEL_CARD.json development.limitations (D-025 note)"
    }
+  },
+  {
+   "id": "D-026",
+   "model_id": "M-004",
+   "title": "Stop using the IV-percentile cells for Options Desk actions and tags now that they failed the 10-year test?",
+   "question": "Beside the tested VRP tag, the Options Desk acts on two IV-percentile cells: IV in the bottom tenth of its own year (buy premium; also one leg of the long_premium tag, D-005) and the top tenth with a positive hurdle (sell premium). They switch on whenever the nightly audit marks them as edges, but that audit only has data since August 2024 and only for today's names, a bias that flatters these rules. The 10-year re-audit failed both: bottom-tenth buys lost 1.31 vol points against the control and top-tenth sells lost 8.9 (tested without the hurdle condition). The VRP sell tag passed the same test (+4.8 over always selling; Strong at 12: +8.3).",
+   "options": [
+    "Context only: keep the IV percentile visible, stop using the two cells for tags and action cards, act only on the VRP tag",
+    "Keep them, switched on by the nightly audit, with the 10-year result shown beside them",
+    "Remove the IV percentile from the desk"
+   ],
+   "recommendation": "Context only. The 10-year test spans more market regimes and is not limited to today's survivors; the nightly window is short and survivorship-filtered. The percentile stays on screen, so nothing is hidden.",
+   "recommended_option": 1,
+   "status": "open",
+   "opened": "2026-12-18",
+   "decided": null,
+   "decision": null,
+   "source": "dec2-options-3 lane + REVAL-2 L3 (M-004 B3/B4, S6-S8), 2026-12-18",
+   "history": [
+    {
+     "at": "2026-12-18T09:26:45+08:00",
+     "event": "opened",
+     "via": "cli",
+     "source": "dec2-options-3 lane + REVAL-2 L3 (M-004 B3/B4, S6-S8), 2026-12-18"
+    }
+   ]
   }
  ]
 }
