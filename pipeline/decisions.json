@@ -1340,6 +1340,31 @@
     "updated": "2026-12-18",
     "evidence": "sp500-dashboard 8083089"
    }
+  },
+  {
+   "id": "D-027",
+   "model_id": "M-001",
+   "title": "Moonshot's US list: keep its rating, or label it research only like the swing list?",
+   "question": "The model was refitted on 2026-12-23 without the share price, which was split-adjusted and so carried later splits into the past. The published 38.8% a year becomes 20.8%. From 2021 to June 2026 the list made 11% a year while SPY made 15%: 3.2 points a year behind (90% range: 10.8 behind to 0.6 ahead). Over 2016 to 2026 it beat the average stock: 6.4 points a year ahead (90% range: 1.5 ahead to 10.3 ahead). A gain over SPY is not proven: 3.9 points a year ahead (90% range: 3.2 behind to 9.1 ahead). Nor is one over a plain 12-month momentum list: 4.5 points a year behind (90% range: 19.8 behind to 5.3 ahead). Its rating, FIT WITH CONDITIONS, was given on the old figures.",
+   "options": [
+    "Label the US list research only, shown beside SPY and the momentum list, and decide again when the rebuilt version (v7, in progress) has passed its own check, or when the first live list matures in December 2027",
+    "Keep the rating and label as they are, with the corrected figures on the card",
+    "Stop the monthly list"
+   ],
+   "recommendation": "Research only, the same treatment the swing list got in D-024. The order still says something about which stocks beat the average one, but nothing since 2021 shows that it beats simply holding SPY. The v7 rebuild asked for on 2026-12-24 repairs more inputs and gets its own test, so this label covers the time until then.",
+   "recommended_option": 1,
+   "status": "open",
+   "opened": "2026-12-24",
+   "decided": null,
+   "decision": null,
+   "history": [
+    {
+     "at": "2026-12-24T08:30:13+08:00",
+     "event": "opened",
+     "via": "cli",
+     "source": null
+    }
+   ]
   }
  ]
 }
