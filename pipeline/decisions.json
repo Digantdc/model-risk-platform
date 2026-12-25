@@ -1351,13 +1351,13 @@
    "id": "D-027",
    "model_id": "M-001",
    "title": "Moonshot's US list: keep its rating, or label it research only like the swing list?",
-   "question": "The model was refitted on 2026-12-23 without the share price, which was split-adjusted and so carried later splits into the past. The published 38.8% a year becomes 20.8%. From 2021 to June 2026 the list made 11% a year while SPY made 15%: 3.2 points a year behind (90% range: 10.8 behind to 0.6 ahead). Over 2016 to 2026 it beat the average stock: 6.4 points a year ahead (90% range: 1.5 ahead to 10.3 ahead). A gain over SPY is not proven: 3.9 points a year ahead (90% range: 3.2 behind to 9.1 ahead). Nor is one over a plain 12-month momentum list: 4.5 points a year behind (90% range: 19.8 behind to 5.3 ahead). Its rating, FIT WITH CONDITIONS, was given on the old figures.",
+   "question": "Moonshot has been refitted twice on corrected data. The published 38.8% a year became 20.8% on 2026-12-23, when the share price left the model: it was split-adjusted, so it carried later splits into the past. It became 17.2% with version 7 on 2026-12-24, which also repaired broken price bars and a label that marked companies that later died. Version 7 makes the lists from 1 January 2027. From 2021 to June 2026 it made 9% a year while SPY made 15%: 4.2 points a year behind (90% range: 10.6 behind to 3.9 ahead), and it was level with the average stock. Over 2016 to 2026 it beat the average stock: 5.2 points a year ahead (90% range: 0.1 ahead to 9.9 ahead). A gain over SPY is not proven: 2.9 points a year ahead (90% range: 3.1 behind to 7.7 ahead). Nor is one over a plain 12-month momentum list: 5.6 points a year behind (90% range: 21.8 behind to 5.5 ahead). Its rating, FIT WITH CONDITIONS, was given on the old figures.",
    "options": [
-    "Label the US list research only, shown beside SPY and the momentum list, and decide again when the rebuilt version (v7, in progress) has passed its own check, or when the first live list matures in December 2027",
+    "Label the US list research only, shown beside SPY and the momentum list, and decide again when version 7's first list has run its 12 months (end of December 2027)",
     "Keep the rating and label as they are, with the corrected figures on the card",
     "Stop the monthly list"
    ],
-   "recommendation": "Research only, the same treatment the swing list got in D-024. The order still says something about which stocks beat the average one, but nothing since 2021 shows that it beats simply holding SPY. The v7 rebuild asked for on 2026-12-24 repairs more inputs and gets its own test, so this label covers the time until then.",
+   "recommendation": "Research only, the same treatment the swing list got in D-024. Version 7 passed its own check, so its order is real: over the full period the top names beat the average stock. But since 2021 it has beaten neither the average stock nor SPY, and both corrections lowered its figures. The label costs nothing if the live lists turn out well.",
    "recommended_option": 1,
    "status": "open",
    "opened": "2026-12-24",
@@ -1369,6 +1369,12 @@
      "event": "opened",
      "via": "cli",
      "source": null
+    },
+    {
+     "at": "2026-12-25T14:22:23+08:00",
+     "event": "updated",
+     "via": "lane",
+     "note": "Figures and options brought to version 7, served from the 2026-12-31 cohort (growth-model results/v6/clean_facts.json, 2026-12-25)"
     }
    ]
   }
